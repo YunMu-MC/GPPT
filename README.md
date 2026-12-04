@@ -1,22 +1,64 @@
 <p align="center">
-	<img src="logo.png" width="376" height="128" alt="Winlator Logo" />
+	<img src="logo.png" width="376" height="128" alt="GPPT Logo" />
 </p>
 
-# Winlator
+# GPPT
 
-Winlator is an Android application that lets you to run Windows (x86_64) applications with Wine and Box86/Box64.<br>
-This repository stores the latest updates for the Winlator app source.<br>
-For more information and releases, please visit the main repository: https://github.com/brunodev85/winlator
+基于 [Winlator](https://github.com/brunodev85/winlator) 的 Android 定制版，用于在手机上通过 Wine + Box64 运行
+`PA64.exe`（Prison Architect 64 位）。应用包名 `com.ugcc.gpt`，Java 命名空间沿用 `com.winlator`。
 
-# Credits and Third-party apps
+本分支在上游基础上主要改动：
 
+- 新增 `game/` 流程：rootfs 解压、关键二进制修补、容器创建、游戏设置页
+- 音频链路修复：移除会静音的 `SDL_AUDIODRIVER=dummy`，修补 rootfs 内写死旧包名的路径
+- 云增量更新：基于 APK 中央目录做差分，只下载变化条目
+- MOD 管理与云发布
+
+## 构建
+
+见 [BUILDING.md](BUILDING.md)。简要步骤：
+
+```bash
+./gradlew assembleDebug
+```
+
+需要 JDK 17、Android SDK 35、Gradle 8.14.5（用仓库自带 `gradlew`）。
+
+**注意**：`app/src/main/assets/prisonarchitect/` 不在版本库内，构建出可运行包需要自行放入游戏文件，
+具体清单见 `BUILDING.md`。
+
+## 目录结构
+
+```
+app/src/main/java/com/winlator/
+├── game/           本分支新增的游戏专用流程
+├── container/      容器管理
+├── license/        授权与云更新协议常量
+├── xenvironment/   XServer / Wine 环境、音频服务
+├── xserver/        X11 服务端实现
+└── core/           通用工具
+
+app/src/main/cpp/   JNI 层（XServer 图形、ALSA / SysV 共享内存）
+```
+
+## 许可证
+
+本项目采用 [MIT License](LICENSE)。
+
+本仓库包含来自下列项目的代码与二进制，它们各自保留原有许可证：
+
+- Winlator（上游，LGPL-2.1）
+- Wine（LGPL-2.1）
+- Box86/Box64 by [ptitseb](https://github.com/ptitSeb)（MIT）
+- Mesa Turnip / Zink / VirGL（MIT）
+- DXVK（Zlib）
+- VKD3D（LGPL-2.1）
+- CNC DDraw（MIT）
 - GLIBC Patches by [Termux Pacman](https://github.com/termux-pacman/glibc-packages)
-- Wine ([winehq.org](https://www.winehq.org/))
-- Box86/Box64 by [ptitseb](https://github.com/ptitSeb)
-- Mesa (Turnip/Zink/VirGL) ([mesa3d.org](https://www.mesa3d.org))
-- DXVK ([github.com/doitsujin/dxvk](https://github.com/doitsujin/dxvk))
-- VKD3D ([gitlab.winehq.org/wine/vkd3d](https://gitlab.winehq.org/wine/vkd3d))
-- CNC DDraw ([github.com/FunkyFr3sh/cnc-ddraw](https://github.com/FunkyFr3sh/cnc-ddraw))
 
-Special thanks to all the developers involved in these projects.<br>
-Thank you to all the people who believe in this project.
+`app/src/main/java/com/winlator/core/WineUtils.java`、
+`app/src/main/java/com/winlator/xserver/WindowAttributes.java`、
+`app/src/main/java/com/winlator/xserver/requests/WindowRequests.java`
+三个文件头部保留上游的 GPL 声明，未作改动。
+
+感谢上述所有项目的开发者。
