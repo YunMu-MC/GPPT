@@ -1,0 +1,42 @@
+# ---- 构建产物 ----
+/build
+/app/build
+/app/.cxx
+.cxx
+.externalNativeBuild
+/captures
+*.apk
+*.aab
+*.ap_
+*.dex
+*.class
+
+# ---- 本机配置（含绝对路径与密钥，不进入版本库）----
+local.properties
+/keystore.properties
+*.jks
+*.keystore
+
+# ---- IDE ----
+.idea/
+*.iml
+.gradle/
+.DS_Store
+
+# ---- 调试/诊断残留 ----
+*.hprof
+*.log
+hs_err_pid*.log
+replay_pid*.log
+core.*
+*.dmp
+
+# ---- 游戏本体资源，不进入版本库 ----
+# app/src/main/assets/prisonarchitect/ 里是游戏数据（main.dat 156.7 MB、
+# sounds.dat 136.6 MB 等），单个文件超过 GitHub 的 100 MB 上限，
+# 且属于第三方发行内容。构建前请按 assets/prisonarchitect/README.md 自行放置。
+app/src/main/assets/prisonarchitect/
+
+# ---- 注意：app/src/main/assets/rootfs-*.tzst 必须提交 ----
+# 它们是运行时的 Wine rootfs 分片（1535 个，共 98.8 MB），
+# 缺了它们构建出的 APK 无法启动游戏。

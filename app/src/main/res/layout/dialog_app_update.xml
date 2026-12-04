@@ -1,0 +1,198 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 发现新版本弹窗：只有「立即更新」一个按钮，必须手动确认 -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical"
+    android:paddingLeft="22dp"
+    android:paddingRight="22dp"
+    android:paddingTop="20dp"
+    android:paddingBottom="18dp">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:gravity="center_vertical">
+
+        <ImageView
+            android:id="@+id/IVUpdateBadge"
+            android:layout_width="44dp"
+            android:layout_height="44dp"
+            android:src="@mipmap/ic_launcher"
+            android:contentDescription="GPPT" />
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:layout_marginLeft="12dp"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/TVUpdateKicker"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="GPPT 客户端更新"
+                android:textColor="@color/cloud_text_muted"
+                android:textSize="11sp"
+                android:letterSpacing="0.06" />
+
+            <TextView
+                android:id="@+id/TVUpdateTitle"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:text="发现新版本"
+                android:textColor="@color/cloud_text_primary"
+                android:textSize="20sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:layout_marginTop="16dp"
+        android:background="@color/cloud_outline_subtle" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="14dp"
+        android:orientation="horizontal">
+
+        <TextView
+            android:id="@+id/TVUpdateCurrentLabel"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="当前版本"
+            android:textColor="@color/cloud_text_muted"
+            android:textSize="13sp" />
+
+        <TextView
+            android:id="@+id/TVUpdateCurrent"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="0.2"
+            android:textColor="@color/cloud_text_secondary"
+            android:textSize="13sp" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:orientation="horizontal">
+
+        <TextView
+            android:id="@+id/TVUpdateLatestLabel"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="最新版本"
+            android:textColor="@color/cloud_text_muted"
+            android:textSize="13sp" />
+
+        <TextView
+            android:id="@+id/TVUpdateLatest"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="0.4"
+            android:textColor="@color/cloud_primary"
+            android:textSize="13sp"
+            android:textStyle="bold" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/LLUpdateSize"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:orientation="horizontal">
+
+        <TextView
+            android:id="@+id/TVUpdateSizeLabel"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="安装包"
+            android:textColor="@color/cloud_text_muted"
+            android:textSize="13sp" />
+
+        <TextView
+            android:id="@+id/TVUpdateSize"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="161.3 MB"
+            android:textColor="@color/cloud_text_secondary"
+            android:textSize="13sp" />
+    </LinearLayout>
+
+    <TextView
+        android:id="@+id/TVUpdateNotes"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="14dp"
+        android:background="@color/cloud_surface_tint"
+        android:padding="12dp"
+        android:lineSpacingExtra="3dp"
+        android:textColor="@color/cloud_text_secondary"
+        android:textSize="13sp"
+        android:maxLines="6"
+        android:ellipsize="end"
+        android:visibility="gone" />
+
+    <LinearLayout
+        android:id="@+id/LLUpdateProgress"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="16dp"
+        android:orientation="vertical"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/TVUpdateProgress"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="正在下载更新… 0%"
+            android:textColor="@color/cloud_text_secondary"
+            android:textSize="12sp" />
+
+        <ProgressBar
+            android:id="@+id/PBUpdate"
+            style="?android:attr/progressBarStyleHorizontal"
+            android:layout_width="match_parent"
+            android:layout_height="6dp"
+            android:layout_marginTop="8dp"
+            android:max="100"
+            android:progress="0"
+            android:progressTint="@color/cloud_primary"
+            android:progressBackgroundTint="@color/cloud_outline" />
+    </LinearLayout>
+
+    <TextView
+        android:id="@+id/BtnUpdateNow"
+        android:layout_width="match_parent"
+        android:layout_height="48dp"
+        android:layout_marginTop="18dp"
+        android:background="@drawable/dialog_update_btn"
+        android:gravity="center"
+        android:text="立即更新"
+        android:textColor="@color/cloud_on_primary"
+        android:textSize="15sp"
+        android:textStyle="bold"
+        android:clickable="true"
+        android:focusable="true" />
+
+    <TextView
+        android:id="@+id/TVUpdateHint"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="10dp"
+        android:gravity="center"
+        android:text="需要更新后才能继续使用"
+        android:textColor="@color/cloud_text_muted"
+        android:textSize="11sp" />
+</LinearLayout>

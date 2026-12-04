@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths xmlns:android="http://schemas.android.com/apk/res/android">
+    <files-path name="files" path="." />
+    <!-- 云更新下载到 cache/update.apk，安装时要用 FileProvider 暴露 -->
+    <cache-path name="cache" path="." />
+</paths>

@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 浅色云电脑配色系统（Material 3 语义角色） -->
+    <color name="cloud_bg">#FFF4F6FA</color>
+    <color name="cloud_surface">#FFFFFFFF</color>
+    <color name="cloud_surface_variant">#FFEDF1F8</color>
+    <color name="cloud_surface_tint">#FFF8FAFE</color>
+
+    <color name="cloud_primary">#FF2563EB</color>
+    <color name="cloud_primary_dark">#FF1D4ED8</color>
+    <color name="cloud_primary_container">#FFEBF2FF</color>
+    <color name="cloud_on_primary">#FFFFFFFF</color>
+    <color name="cloud_on_primary_container">#FF1D4ED8</color>
+
+    <color name="cloud_secondary">#FF0EA5E9</color>
+    <color name="cloud_secondary_container">#FFE0F2FE</color>
+
+    <color name="cloud_text_primary">#FF111827</color>
+    <color name="cloud_text_secondary">#FF4B5563</color>
+    <color name="cloud_text_muted">#FF6B7280</color>
+
+    <color name="cloud_outline">#FFDCE3EE</color>
+    <color name="cloud_outline_subtle">#FFEAF0F6</color>
+
+    <color name="cloud_ok">#FF059669</color>
+    <color name="cloud_ok_container">#FFECFDF5</color>
+    <color name="cloud_warn">#FFD97706</color>
+    <color name="cloud_warn_container">#FFFFFBEB</color>
+    <color name="cloud_error">#FFDC2626</color>
+    <color name="cloud_error_container">#FFFEF2F2</color>
+
+    <!-- 兼容原有 launcher_* 资源名，映射到浅色云电脑色板 -->
+    <color name="launcher_bg_top">#FFF4F6FA</color>
+    <color name="launcher_bg_bottom">#FFEEF2F9</color>
+    <color name="launcher_grid">#0A2563EB</color>
+    <color name="launcher_card">#FFFFFFFF</color>
+    <color name="launcher_card_stroke">#FFE2E8F0</color>
+    <color name="launcher_accent">#FF2563EB</color>
+    <color name="launcher_accent_dark">#FF1D4ED8</color>
+    <color name="launcher_accent_soft">#1F2563EB</color>
+    <color name="launcher_text_primary">#FF111827</color>
+    <color name="launcher_text_secondary">#FF4B5563</color>
+    <color name="launcher_text_muted">#FF6B7280</color>
+    <color name="launcher_ok">#FF059669</color>
+    <color name="launcher_progress_track">#FFE2E8F0</color>
+</resources>

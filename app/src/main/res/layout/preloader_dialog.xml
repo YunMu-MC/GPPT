@@ -1,0 +1,129 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:gravity="center"
+    android:clickable="false"
+    android:focusable="false">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="center"
+        android:layout_marginLeft="56dp"
+        android:layout_marginRight="56dp"
+        android:orientation="vertical"
+        android:paddingLeft="22dp"
+        android:paddingRight="22dp"
+        android:paddingTop="16dp"
+        android:paddingBottom="14dp"
+        android:background="@drawable/gppt_log_bg">
+
+        <!-- 标题行：徽章 + GPPT + 计时 -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:gravity="center_vertical">
+
+            <ImageView
+                android:layout_width="26dp"
+                android:layout_height="26dp"
+                android:src="@mipmap/ic_launcher"
+                android:contentDescription="GPPT" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginLeft="10dp"
+                android:text="GPPT"
+                android:textSize="12sp"
+                android:textStyle="bold"
+                android:letterSpacing="0.3"
+                android:textColor="#FFE8C05A" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginLeft="8dp"
+                android:text="启动序列"
+                android:textSize="10sp"
+                android:textColor="#FF6F7D8C" />
+
+            <View
+                android:layout_width="0dp"
+                android:layout_height="1dp"
+                android:layout_weight="1" />
+
+            <TextView
+                android:id="@+id/TVElapsed"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="00:00.0"
+                android:textSize="10sp"
+                android:fontFamily="monospace"
+                android:textColor="#FF5C6A7A" />
+        </LinearLayout>
+
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:layout_marginTop="10dp"
+            android:background="#26E8C05A" />
+
+        <!-- 日志滚动区 -->
+        <ScrollView
+            android:id="@+id/ScrollLog"
+            android:layout_width="match_parent"
+            android:layout_height="132dp"
+            android:layout_marginTop="8dp"
+            android:scrollbars="none"
+            android:fillViewport="false">
+
+            <LinearLayout
+                android:id="@+id/LLLog"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical" />
+        </ScrollView>
+
+        <!-- 底部：状态 + 金色细进度条 -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:orientation="horizontal"
+            android:gravity="center_vertical">
+
+            <TextView
+                android:id="@+id/TVCursor"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="▌"
+                android:textSize="10sp"
+                android:textColor="#FFE8C05A"
+                android:fontFamily="monospace" />
+
+            <TextView
+                android:id="@+id/TVStatus"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:layout_marginLeft="4dp"
+                android:text="初始化…"
+                android:textSize="10sp"
+                android:fontFamily="monospace"
+                android:textColor="#FF7C8A9A" />
+        </LinearLayout>
+
+        <ProgressBar
+            android:id="@+id/PBLine"
+            style="?android:attr/progressBarStyleHorizontal"
+            android:layout_width="match_parent"
+            android:layout_height="2dp"
+            android:layout_marginTop="8dp"
+            android:indeterminate="true"
+            android:indeterminateTint="#FFE8C05A"
+            android:progressTint="#FFE8C05A" />
+    </LinearLayout>
+</FrameLayout>

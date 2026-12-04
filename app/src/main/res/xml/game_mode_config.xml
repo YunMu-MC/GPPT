@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  声明本应用支持系统游戏模式（Android 12+ GameManager）。
+  有了这个资源，系统才允许对它施加性能干预（提频、减少掉帧、禁用温控降频等），
+  adb 的 `cmd game mode performance <pkg>` 也才会生效。
+-->
+<game-mode-config>
+    <game-mode mode="standard" />
+    <game-mode mode="performance" />
+</game-mode-config>

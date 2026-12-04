@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  网络安全策略。
+  正式服务端走 HTTPS（ugcc.top:8443），不需要任何明文例外。
+  这里只对回环地址开明文，专门用于 adb reverse 接本地 mock 做端到端测试；
+  对外部域名一律仍要求 HTTPS，避免因为测试而放宽生产安全。
+-->
+<network-security-config>
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">127.0.0.1</domain>
+        <domain includeSubdomains="false">localhost</domain>
+        <domain includeSubdomains="false">10.0.2.2</domain>
+    </domain-config>
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

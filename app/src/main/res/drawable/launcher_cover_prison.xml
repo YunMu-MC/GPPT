@@ -1,0 +1,77 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="320dp"
+    android:height="180dp"
+    android:viewportWidth="320"
+    android:viewportHeight="180">
+
+    <!-- 黄昏天空 -->
+    <path android:pathData="M0,0h320v180h-320z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="0" android:startY="0"
+                android:endX="0" android:endY="180">
+                <item android:offset="0" android:color="#FF0A1018" />
+                <item android:offset="0.42" android:color="#FF17202C" />
+                <item android:offset="0.70" android:color="#FF4A3520" />
+                <item android:offset="0.86" android:color="#FF8A5A24" />
+                <item android:offset="1" android:color="#FF120D08" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- 探照灯光锥 -->
+    <path
+        android:pathData="M252,44 L196,150 L318,150 Z"
+        android:fillColor="#12FFE0A8" />
+    <path
+        android:pathData="M68,52 L18,150 L130,150 Z"
+        android:fillColor="#0EFFE0A8" />
+
+    <!-- 远处建筑剪影 -->
+    <path
+        android:pathData="M0,150 L0,104 L26,104 L26,96 L54,96 L54,150 Z"
+        android:fillColor="#FF0A0D12" />
+    <path
+        android:pathData="M44,150 L44,88 L96,88 L96,150 Z"
+        android:fillColor="#FF0C1016" />
+    <path
+        android:pathData="M88,150 L88,70 L106,70 L106,64 L118,64 L118,70 L132,70 L132,150 Z"
+        android:fillColor="#FF090C11" />
+    <path
+        android:pathData="M124,150 L124,100 L188,100 L188,150 Z"
+        android:fillColor="#FF0B0F15" />
+    <path
+        android:pathData="M182,150 L182,82 L206,82 L206,76 L218,76 L218,82 L232,82 L232,150 Z"
+        android:fillColor="#FF090C11" />
+    <path
+        android:pathData="M228,150 L228,108 L268,108 L268,150 Z"
+        android:fillColor="#FF0A0E14" />
+    <path
+        android:pathData="M262,150 L262,90 L288,90 L288,84 L300,84 L300,90 L312,90 L312,150 Z"
+        android:fillColor="#FF090C11" />
+
+    <!-- 探照灯灯头 -->
+    <path android:pathData="M248,40 h9 v6 h-9 z" android:fillColor="#FFE8A13C" />
+    <path android:pathData="M64,48 h9 v6 h-9 z" android:fillColor="#FFE8A13C" />
+
+    <!-- 地面 -->
+    <path android:pathData="M0,148h320v32h-320z" android:fillColor="#FF06080B" />
+
+    <!-- 前景铁栅栏 -->
+    <path
+        android:pathData="M8,0h7v180h-7zM48,0h7v180h-7zM88,0h7v180h-7zM128,0h7v180h-7zM168,0h7v180h-7zM208,0h7v180h-7zM248,0h7v180h-7zM288,0h7v180h-7z"
+        android:fillColor="#FF04070A" />
+    <path
+        android:pathData="M0,52h320v7h-320zM0,118h320v7h-320z"
+        android:fillColor="#FF04070A" />
+    <!-- 栅栏高光（很淡，只做轮廓提示） -->
+    <path
+        android:pathData="M14,0h1v180h-1zM54,0h1v180h-1zM94,0h1v180h-1zM134,0h1v180h-1zM174,0h1v180h-1zM214,0h1v180h-1zM254,0h1v180h-1zM294,0h1v180h-1z"
+        android:fillColor="#14E8A13C" />
+    <path
+        android:pathData="M0,52h320v1h-320zM0,118h320v1h-320z"
+        android:fillColor="#14E8A13C" />
+</vector>

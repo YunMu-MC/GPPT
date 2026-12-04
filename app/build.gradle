@@ -1,0 +1,108 @@
+apply plugin: 'com.android.application'
+
+android {
+    namespace 'com.winlator'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId 'com.ugcc.gpt'
+        minSdkVersion 26
+        targetSdkVersion 28
+        versionCode 1212
+        versionName "Alpha-0.0.2-1204-rc.5"
+    }
+
+    // 发布签名：密钥库路径/口令放在工程外（local.properties，不进仓库）。
+    // 没配置时退回调试 keystore，保证日常构建不受影响。
+    // 注意：正式库必须与已发布签名同指纹，否则老用户无法覆盖升级。
+    def relProps = new Properties()
+    def relPropsFile = rootProject.file('local.properties')
+    if (relPropsFile.exists()) {
+        relPropsFile.withInputStream { relProps.load(it) }
+    }
+    signingConfigs {
+        shipKey {
+            def storePath = relProps.getProperty('ugcc.storeFile')
+            if (storePath != null && file(storePath).exists()) {
+                storeFile file(storePath)
+                storePassword relProps.getProperty('ugcc.storePass')
+                keyAlias relProps.getProperty('ugcc.keyAlias', 'ugcc')
+                keyPassword relProps.getProperty('ugcc.keyPass')
+            } else {
+                storeFile file(System.getProperty('user.home') + '/.android/debug.keystore')
+                storePassword 'android'
+                keyAlias 'androiddebugkey'
+                keyPassword 'android'
+            }
+        }
+    }
+
+    buildTypes {
+        // ── 测试版（预览通道）：版本号以 -B 结尾 ─────────────────────────
+        // 同一 rc 版本号，带调试能力，用同一套正式签名。
+        // 为什么要用 shipKey 而不是默认调试证书：换了签名就无法用正式包覆盖安装，
+        // 每次测试都要先卸载，引擎 171 MB 得重下。这里统一签名，测试包与正式包可互相覆盖。
+        debug {
+            signingConfig signingConfigs.shipKey
+            debuggable true
+            // 允许 run-as 进容器抓 guest stderr（正式包禁止，这是排查启动问题的唯一办法）
+            minifyEnabled true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+
+            ndk {
+                abiFilters 'arm64-v8a'
+            }
+            // 版本号后缀由构型决定，不靠手改：
+            //   -B = 预览版（服务器预览通道，只能拉到预览包）
+            //   -A = 正式版（服务器正式通道，只能拉到正式包）
+            // defaultConfig 里已经写了 -B 就不重复追加。
+            versionNameSuffix = android.defaultConfig.versionName.endsWith("-B") ? "" : "-B"
+        }
+    }
+
+    buildTypes {
+        release {
+            // 关键：release 不可调试 -> 才会真正执行 R8 混淆
+            signingConfig signingConfigs.shipKey
+            minifyEnabled true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            ndk {
+                abiFilters 'arm64-v8a'
+            }
+            // 正式版固定带 -A 后缀；如果版本号里已经写了 -B，就把它换掉，
+            // 避免出现 "…rc.1-B-A" 这种双后缀。
+            def base = android.defaultConfig.versionName
+            if (base.endsWith('-B')) base = base.substring(0, base.length() - 2)
+            versionNameSuffix = base.endsWith('-A') ? "" : "-A"
+        }
+    }
+
+    lintOptions {
+        checkReleaseBuilds false
+    }
+
+    // 游戏文件已是打包格式，压缩无收益，且会耗尽 aapt2 堆内存
+    androidResources {
+        noCompress += ['dat', 'exe', 'dll', 'bin', 'pak', 'ogg', 'wav', 'mp3']
+    }
+
+    ndkVersion '24.0.8215888'
+
+    externalNativeBuild {
+        cmake {
+            version '3.22.1'
+            path 'src/main/cpp/CMakeLists.txt'
+        }
+    }
+}
+
+dependencies {
+    implementation 'androidx.appcompat:appcompat:1.4.0'
+    implementation 'androidx.preference:preference:1.2.1'
+    implementation 'com.google.android.material:material:1.4.0'
+    implementation 'com.github.luben:zstd-jni:1.5.2-3@aar'
+    implementation 'org.tukaani:xz:1.7'
+    implementation 'org.apache.commons:commons-compress:1.20'
+    implementation 'androidx.lifecycle:lifecycle-process:2.5.1'
+}
+
