@@ -40,3 +40,7 @@ app/src/main/assets/prisonarchitect/
 # ---- 注意：app/src/main/assets/rootfs-*.tzst 必须提交 ----
 # 它们是运行时的 Wine rootfs 分片（1535 个，共 98.8 MB），
 # 缺了它们构建出的 APK 无法启动游戏。
+
+# ---- Python 缓存 ----
+__pycache__/
+*.pyc
