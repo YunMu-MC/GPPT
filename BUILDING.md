@@ -1,7 +1,9 @@
 # 构建说明
 
 本仓库是 Winlator 的定制分支，应用包名 `com.ugcc.gpt`，Java 命名空间仍沿用 `com.winlator`。
-目标是在 Android 上通过 Wine + box64 运行 `PA64.exe`（Prison Architect 64 位）。
+目标是在 Android 上通过 Wine + box64 运行 `Prison Architect64.exe`（Prison Architect 64 位）。
+`PA64.exe` 只是运行时别名：`GameProvisioner` 会在游戏目录里建一个同名符号链接，
+真正的启动入口（也是 `GameProvisioner.GAME_EXE` 校验的文件名）是 `Prison Architect64.exe`。
 
 ## 环境
 
@@ -9,8 +11,9 @@
 | --- | --- |
 | JDK | 17 |
 | Android SDK | compileSdk 35 / buildTools 35.0.0 |
-| Gradle | 8.14.5（用仓库自带 `gradlew`） |
-| NDK | 需要，用于 `app/src/main/cpp` 与 `jniLibs` |
+| Gradle | 8.12（`gradle/wrapper/gradle-wrapper.properties` 里就是这个版本，直接用仓库自带 `gradlew`） |
+| NDK | 24.0.8215888（`app/src/main/cpp` 与 `jniLibs`） |
+| CMake | 3.22.1 |
 
 `local.properties` 不进版本库，clone 后自己创建：
 
@@ -38,7 +41,8 @@ sdk.dir=/path/to/android-sdk
 
 ```
 app/src/main/assets/prisonarchitect/
-├── PA64.exe              # 启动入口，构建时会校验
+├── Prison Architect64.exe   # 真正的启动入口，GameProvisioner.GAME_EXE 校验的就是它
+│                            # （PA64.exe 只是运行时符号链接，不要只放 PA64.exe）
 ├── main.dat
 ├── sounds.dat
 ├── prisons.dat
@@ -48,8 +52,10 @@ app/src/main/assets/prisonarchitect/
 └── pops_api.dll
 ```
 
-缺 `PA64.exe` 时 `GameProvisioner` 会判定资源不完整并中止 provision，
-日志里会看到 `关键二进制修补` 之前就失败。
+缺 `Prison Architect64.exe` 时 `GameProvisioner` 会在首次 provision 阶段
+抛 `IOException: 游戏文件尚未下载（模块和 APK 里都没有）`，游戏起不来。
+注意这个失败发生在**运行时**，构建阶段不会报错 —— 只按本文件放一个 `PA64.exe`
+能构建成功，但装机后第一步就失败。
 
 ## 构建
 

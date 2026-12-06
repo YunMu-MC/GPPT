@@ -302,7 +302,7 @@ envVars = envVars.replaceAll("\\s+", " ").trim();
 
 **`applyUiScaleDpi(Context)`** —— 把「游戏内界面大小」写进 `user.reg` 的 `Control Panel\Desktop` / `LogPixels`。
 
-依据：PA64.exe 自带 manifest `dpiAware>true`，并调用 `GetDeviceCaps` / `GetDpiForMonitor`，是 DPI-aware 的，会按系统 DPI 自己放大界面元素。
+依据：`Prison Architect64.exe` 自带 manifest `dpiAware>true`，并调用 `GetDeviceCaps` / `GetDpiForMonitor`，是 DPI-aware 的，会按系统 DPI 自己放大界面元素。
 
 档位表 `{96, 120, 144, 168, 192}` 对应 100% / 125% / 150% / 175% / 200%。每次启动跑一次（幂等），首次装 prefix 还没建、写不进去，下次启动补上。
 
@@ -451,7 +451,7 @@ logcat tag 汇总：`PAStartup`、`PAExec`、`PAInput`、`PAProvisioner`、`PA_T
 
 4. **软键盘弹出瞬间会闪一下。** 已能隐藏，但从隐藏到弹出的过渡有可见闪烁。已知未处理，玩家说过一次，优先级低。
 
-5. **`assets/prisonarchitect/` 不在仓库里。** 游戏数据（`main.dat` 156.7 MB、`sounds.dat` 136.6 MB）超过 GitHub 单文件 100 MB 限制，且属第三方发行内容。构建前需按 `assets/prisonarchitect/README.md` 自行放置。
+5. **`assets/prisonarchitect/` 不在仓库里。** 游戏数据（`main.dat` 156.7 MB、`sounds.dat` 136.6 MB）超过 GitHub 单文件 100 MB 限制，且属第三方发行内容。构建前按 [BUILDING.md](BUILDING.md) 的「缺失资源」一节放置 14 个文件；入口文件名是 `Prison Architect64.exe`（带空格），只放 `PA64.exe` 能构建成功但装机后首次 provision 会抛「游戏文件尚未下载」。
 
 6. **`assets/rootfs-*.tzst` 必须提交。** 它是运行时 Wine rootfs 分片（1535 个，共 98.8 MB），缺了构建出的 APK 无法启动游戏。改 `.gitignore` 时别误伤。
 

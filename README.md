@@ -5,7 +5,8 @@
 # GPPT
 
 基于 [Winlator](https://github.com/brunodev85/winlator) 的 Android 定制版，用于在手机上通过 Wine + Box64 运行
-`PA64.exe`（Prison Architect 64 位）。应用包名 `com.ugcc.gpt`，Java 命名空间沿用 `com.winlator`。
+`Prison Architect64.exe`（Prison Architect 64 位；运行时用 `PA64.exe` 这个符号链接别名启动）。
+应用包名 `com.ugcc.gpt`，Java 命名空间沿用 `com.winlator`。
 
 本分支在上游基础上主要改动：
 
@@ -33,7 +34,7 @@
 ./gradlew assembleDebug
 ```
 
-需要 JDK 17、Android SDK 35、Gradle 8.14.5（用仓库自带 `gradlew`）。
+需要 JDK 17、Android SDK 35、Gradle 8.12（用仓库自带 `gradlew`）。
 
 **注意**：`app/src/main/assets/prisonarchitect/` 不在版本库内，构建出可运行包需要自行放入游戏文件，
 具体清单见 `BUILDING.md`。

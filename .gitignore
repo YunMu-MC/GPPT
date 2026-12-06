@@ -44,3 +44,6 @@ app/src/main/assets/prisonarchitect/
 # ---- Python 缓存 ----
 __pycache__/
 *.pyc
+# ---- 发布凭据，绝不入库 ----
+*.env
+.gppt-publish.env

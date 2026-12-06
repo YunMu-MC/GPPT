@@ -33,7 +33,6 @@ except ImportError:
 
 sys.stdout.reconfigure(encoding="utf-8")
 
-BASE = os.environ.get("GPPT_BASE", "https://ugcc.top:8443")
 SSH_HOST = os.environ.get("GPPT_SSH_HOST", "")
 SSH_PORT = int(os.environ.get("GPPT_SSH_PORT", "22"))
 SSH_USER = os.environ.get("GPPT_SSH_USER", "root")
@@ -41,7 +40,10 @@ SSH_PW = os.environ.get("GPPT_SSH_PW", "")
 DB_USER = os.environ.get("GPPT_DB_USER", "")
 DB_PASS = os.environ.get("GPPT_DB_PASS", "")
 DB_NAME = os.environ.get("GPPT_DB_NAME", "ugcc")
-DB = "mysql -u%s -p%s %s" % (DB_USER, DB_PASS, DB_NAME)
+# 口令走环境变量 MYSQL_PWD，不要写成 mysql -p<密码>：
+# 命令行参数在服务器上 `ps aux` 对所有用户可见。
+# 单引号包裹，所以密码里不能含单引号（当前值不含）。
+DB = "env MYSQL_PWD='%s' mysql -u%s %s" % (DB_PASS, DB_USER, DB_NAME)
 ROOT = os.environ.get("GPPT_ROOT", "/www/wwwroot/horizon/storage/apps/gppt")
 
 if not SSH_HOST or not SSH_PW:
@@ -83,10 +85,17 @@ def ssh():
 
 
 def run(c, cmd, timeout=900):
+    """执行远端命令，返回 (stdout, stderr, exit_code)。
+
+    必须取 recv_exit_status()：只读 stdout/stderr 的话，mysql 插入失败、
+    cp 失败、systemctl restart 失败全都看不出来，脚本会一路打印「发布完成」。
+    stdout/stderr 要先读完再取退出码，否则大输出会死锁。
+    """
     _, o, e = c.exec_command(cmd, timeout=timeout)
     out = o.read().decode("utf-8", "ignore")
     err = e.read().decode("utf-8", "ignore")
-    return out, err
+    code = o.channel.recv_exit_status()
+    return out, err, code
 
 
 _CONN = {"c": None}
@@ -108,19 +117,30 @@ def C():
     return _CONN["c"]
 
 
-def R(cmd, timeout=900):
+def R(cmd, timeout=900, check=True):
+    """执行远端命令并重试。
+
+    check=True 时，远端**非零退出码**也当成失败重试 —— 这是修「假成功」的关键，
+    否则 mysql/cp/systemctl 失败都会被当成成功。
+    check=False 用于「非零是正常结果」的命令，例如 `grep -v Warning` 没匹配到就返回 1。
+    """
+    last = ""
     for _ in range(5):
         try:
-            return run(C(), cmd, timeout)
+            out, err, code = run(C(), cmd, timeout)
+            if not check or code == 0:
+                return out, err
+            last = "退出码 %d: %s" % (code, ((err or out).strip().replace("\n", " "))[:200])
+            print("  命令失败（%s），重试" % last)
         except Exception as ex:
             print("  重试（%s）" % type(ex).__name__)
-            try:
-                _CONN["c"].close()
-            except Exception:
-                pass
-            _CONN["c"] = None
-            time.sleep(3)
-    raise SystemExit("命令反复失败: " + cmd[:80])
+        try:
+            _CONN["c"].close()
+        except Exception:
+            pass
+        _CONN["c"] = None
+        time.sleep(3)
+    raise SystemExit("命令反复失败%s: %s" % (("（%s）" % last) if last else "", cmd[:80]))
 
 
 def scalar(sql):
@@ -380,12 +400,25 @@ console.log("一致:", got===EXPECT);
     with sftp.open("/tmp/pub.sql", "w") as f:
         f.write(sql)
     sftp.close()
-    out, err = R("%s < /tmp/pub.sql 2>&1 | grep -v Warning" % DB, 180)
-    print("登记:", out.strip().replace("\n", " "))
+    out, err = R("%s < /tmp/pub.sql 2>&1 | grep -v Warning" % DB, 180, check=False)
+    text = out.strip()
+    rid = text.split()[-1] if text else ""
+    if not rid.isdigit():
+        raise SystemExit("登记失败，未拿到 release id。"
+                         "SQL 输出: %s / %s" % (text[:200], err.strip()[:200]))
+    print("登记:", rid)
+
     R("systemctl restart horizon", 240)
     time.sleep(6)
-    out, _ = R("systemctl is-active horizon", 120)
-    print("horizon:", out.strip())
+    out, _ = R("systemctl is-active horizon", 120, check=False)
+    state = out.strip()
+    print("horizon:", state)
+    if state != "active":
+        # 到这一步数据库里已经登记了，必须说清楚，别让人以为发布成功
+        raise SystemExit("horizon 未启动（%s）。注意：release %s 已写入数据库，"
+                         "线上可能是坏的，先查 systemctl status horizon / "
+                         "journalctl -u horizon -n 50，必要时把 status 改回 archived 回滚。"
+                         % (state, rid))
     out, _ = R("%s -e \"SELECT r.id,r.version_code,f.storage_path,f.size,LEFT(f.sha256,16) "
                "FROM app_releases r JOIN app_release_files f ON f.release_id=r.id AND f.kind='apk' "
                "ORDER BY r.id\" 2>/dev/null" % DB, 120)
