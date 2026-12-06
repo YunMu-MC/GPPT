@@ -392,6 +392,152 @@
                     android:layout_height="1dp"
                     android:background="@color/cloud_outline_subtle" />
 
+                <!-- 游戏内界面大小：PA 的界面是固定像素，渲染分辨率越低界面越大。
+                     玩家反馈「字太小」本质就是这个，单独列一行说清楚。 -->
+                <LinearLayout
+                    android:id="@+id/RowUiScale"
+                    android:layout_width="match_parent"
+                    android:layout_height="56dp"
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical"
+                    android:paddingStart="16dp"
+                    android:paddingEnd="16dp"
+                    android:clickable="true"
+                    android:focusable="true">
+
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:orientation="vertical">
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="游戏内界面大小"
+                            android:textColor="@color/cloud_text_primary"
+                            android:textSize="14sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/TVUiScale"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="标准"
+                            android:textColor="@color/cloud_text_secondary"
+                            android:textSize="11sp" />
+                    </LinearLayout>
+
+                    <ImageView
+                        android:layout_width="16dp"
+                        android:layout_height="16dp"
+                        android:src="@drawable/ic_cloud_chevron"
+                        android:contentDescription="查看选项" />
+                </LinearLayout>
+
+                <View
+                    android:layout_width="match_parent"
+                    android:layout_height="1dp"
+                    android:background="@color/cloud_outline_subtle" />
+
+                <!-- 重置虚拟按键布局。
+                     assets 里的布局靠版本号推送到 files/profiles，而 FileUtils.copy
+                     内部 catch(IOException) 是空的 —— 复制失败也不会有任何提示，
+                     从外面完全看不出有没有写进去。给一个手动入口，
+                     点了立刻复制并用 Toast 报出实际字节数，能当场确认结果。 -->
+                <LinearLayout
+                    android:id="@+id/RowResetInput"
+                    android:layout_width="match_parent"
+                    android:layout_height="56dp"
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical"
+                    android:paddingStart="16dp"
+                    android:paddingEnd="16dp"
+                    android:clickable="true"
+                    android:focusable="true">
+
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:orientation="vertical">
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="重置虚拟按键布局"
+                            android:textColor="@color/cloud_text_primary"
+                            android:textSize="14sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/TVResetInput"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="重新应用左侧圆盘 + 右侧方向键"
+                            android:textColor="@color/cloud_text_secondary"
+                            android:textSize="11sp" />
+                    </LinearLayout>
+
+                    <ImageView
+                        android:layout_width="16dp"
+                        android:layout_height="16dp"
+                        android:src="@drawable/ic_cloud_chevron"
+                        android:contentDescription="重置" />
+                </LinearLayout>
+
+                <View
+                    android:layout_width="match_parent"
+                    android:layout_height="1dp"
+                    android:background="@color/cloud_outline_subtle" />
+
+                <!-- 渲染驱动行：贴图错位时换驱动对比 -->
+                <LinearLayout
+                    android:id="@+id/RowGfxDriver"
+                    android:layout_width="match_parent"
+                    android:layout_height="56dp"
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical"
+                    android:paddingStart="16dp"
+                    android:paddingEnd="16dp"
+                    android:clickable="true"
+                    android:focusable="true">
+
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:orientation="vertical">
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="渲染驱动"
+                            android:textColor="@color/cloud_text_primary"
+                            android:textSize="14sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/TVGfxDriver"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="自动（按机型选）"
+                            android:textColor="@color/cloud_text_secondary"
+                            android:textSize="11sp" />
+                    </LinearLayout>
+
+                    <ImageView
+                        android:layout_width="16dp"
+                        android:layout_height="16dp"
+                        android:src="@drawable/ic_cloud_chevron"
+                        android:contentDescription="切换" />
+                </LinearLayout>
+
+                <View
+                    android:layout_width="match_parent"
+                    android:layout_height="1dp"
+                    android:background="@color/cloud_outline_subtle" />
+
                 <!-- 性能预设行 -->
                 <LinearLayout
                     android:id="@+id/RowPreset"

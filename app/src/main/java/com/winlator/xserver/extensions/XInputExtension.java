@@ -50,6 +50,8 @@ public class XInputExtension extends Extension implements XResourceManager.OnRes
         private static final byte SELECT_EVENTS = 46;
         private static final byte QUERY_VERSION = 47;
         private static final byte QUERY_DEVICE = 48;
+        private static final byte GRAB_DEVICE = 51;
+        private static final byte UNGRAB_DEVICE = 52;
     }
 
     private static class XIEvent {
@@ -206,6 +208,39 @@ public class XInputExtension extends Extension implements XResourceManager.OnRes
         }
     }
 
+    /**
+     * XIGrabDevice。
+     *
+     * wine 起来之后会抓指针设备；这条请求原来落到 default 分支抛
+     * BadImplementation(17)，wine 收到后当成致命错误直接放弃 X 连接：
+     *   X Error of failed request: BadImplementation / XI_DeviceBusy
+     *   Major opcode of failed request: 10 (X_UnmapWindow)
+     *   X connection to ... broken
+     * 随后 guest 进程退出，游戏永远起不来。
+     *
+     * 本服务器的输入本来就是全局抓取（指针事件统一由 InputDeviceManager
+     * 分发），没有「某设备被某个客户端独占」的概念，所以这里直接回
+     * status = Success 即可，不需要真的维护 grab 状态。
+     *
+     * reply 结构（xinputproto）：status(1) + pad(1) + sequence(2) + length(4) + pad(24)
+     */
+    private void grabDevice(XClient client, XInputStream inputStream, XOutputStream outputStream) throws IOException {
+        inputStream.skip(client.getRemainingRequestLength());
+
+        try (XStreamLock lock = outputStream.lock()) {
+            outputStream.writeByte(RESPONSE_CODE_SUCCESS);
+            outputStream.writeByte((byte)0);
+            outputStream.writeShort(client.getSequenceNumber());
+            outputStream.writeInt(0);
+            outputStream.writePad(24);
+        }
+    }
+
+    /** XIUngrabDevice：没有 reply，吃掉请求体即可 */
+    private void ungrabDevice(XClient client, XInputStream inputStream) {
+        inputStream.skip(client.getRemainingRequestLength());
+    }
+
     @Override
     public void handleRequest(XClient client, XInputStream inputStream, XOutputStream outputStream) throws IOException, XRequestError {
         int opcode = client.getRequestData();
@@ -226,7 +261,15 @@ public class XInputExtension extends Extension implements XResourceManager.OnRes
             case ClientOpcodes.QUERY_DEVICE:
                 queryDevice(client, inputStream, outputStream);
                 break;
+            case ClientOpcodes.GRAB_DEVICE:
+                grabDevice(client, inputStream, outputStream);
+                break;
+            case ClientOpcodes.UNGRAB_DEVICE:
+                ungrabDevice(client, inputStream);
+                break;
             default:
+                // 仍然保留 BadImplementation：XInput 请求几十个，逐个实现不现实，
+                // 但已知会致命的 grab/ungrab 已经单独处理。
                 throw new BadImplementation();
         }
     }

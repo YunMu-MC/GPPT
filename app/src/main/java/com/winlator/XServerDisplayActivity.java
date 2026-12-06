@@ -110,11 +110,37 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
      * 让用户在游戏里除了玩没有别的去处。
      */
     private static final boolean KIOSK_MODE = true;
+
+    /**
+     * 旧版叠在屏幕上的独立悬浮按钮：模式 / 旋转 / ESC / 键盘 / 悬浮方向键。
+     *
+     * 这些按钮不走 input controls 的 profile，是直接在 rootView 上 addView 的，
+     * 所以会和 profile 里的按键同时显示 —— 屏幕上出现两套控制，左上角还会互相压住。
+     * 现在统一由 profile 管理（「旋转」由 profile 里的 R 键顶替），默认关闭。
+     * 需要恢复时把这里改回 true。
+     */
+    private static final boolean SHOW_LEGACY_BUTTONS = false;
     private android.widget.TextView modeButton;
     /** 屏幕方向键，只在视角模式下显示 */
     private android.widget.LinearLayout dPad;
     /** 旋转按钮，只在建造模式下显示（中键单击 = 旋转待放置物体） */
     private android.widget.TextView rotateButton;
+    /**
+     * 「旋转」按钮按下中键后，隔多久再松开。
+     *
+     * PA 是帧驱动游戏，press 和 release 落在同一帧里，游戏轮询时只看到「已松开」，
+     * 检测不到点击边沿，物体不会旋转。60ms 在 60fps 下约 3~4 帧，足够被观察到，
+     * 又短到用户感觉不到迟滞。
+     */
+    private static final int ROTATE_RELEASE_DELAY_MS = 60;
+    /**
+     * 屏幕按钮的输入诊断日志开关。
+     *
+     * 默认关闭。方向键是高频操作（长按连续平移镜头时每秒会触发多次），
+     * 每次按下都写一条 FOCUS + 一条 DPAD 日志，会占用主线程。
+     * 排查「按键注入了但游戏没反应」时临时打开。
+     */
+    private static final boolean DEBUG_INPUT_UI = false;
     /** ESC 键：关闭游戏内菜单 / 取消对话框，任何输入模式下都可用 */
     private android.widget.TextView escButton;
     /** 键盘键：弹出系统输入法，把输入的字注入到游戏里 */
@@ -262,13 +288,57 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             // 启动前统一降级成 gladio + wined3d，不动其他机型。
             // 选 gladio 不选 virgl：只有 gladio 包里带 libEGL.so.1，virgl 会停在
             // "BOX64 Error initializing native libEGL.so.1"。
-            if (com.winlator.core.DeviceSupport.needsOpenGLFallback(this)) {
-                String beforeDriver = graphicsDriver, beforeWrapper = dxwrapper;
-                graphicsDriver = com.winlator.core.DeviceSupport.fixGraphicsDriver(graphicsDriver);
-                dxwrapper = com.winlator.core.DeviceSupport.fixDXWrapper(dxwrapper);
-                if (!beforeDriver.equals(graphicsDriver) || !beforeWrapper.equals(dxwrapper)) {
-                    paLog("华为图形栈降级: " + beforeDriver + " / " + beforeWrapper
-                            + " -> " + graphicsDriver + " / " + dxwrapper);
+            // 玩家在「游戏设置 → 渲染驱动」里显式选过就不再降级。
+            // 否则选什么都白选：healContainerStatic 把 zink 写进容器，
+            // 走到这里又被强制改回 gladio，贴图问题永远没法对比。
+            String gfxOverride = getSharedPreferences(
+                    com.winlator.game.GameSettingsActivity.PREFS, MODE_PRIVATE)
+                    .getString("pa_gfx_override", "");
+            boolean gfxPinned = gfxOverride != null && !gfxOverride.trim().isEmpty();
+
+            if (!gfxPinned) {
+                // 按 GPU 直接定路线，不再「只在华为时修修补补」：
+                // A（Adreno/骁龙）→ vortek + zink + dxvk
+                // B（Kirin/Mali，或任何非 Adreno）→ vortek + gladio + wined3d
+                // 容器里存的历史配置一律覆盖，否则从旧版本升上来的机器会带着
+                // 上一条路线的残留设置跑，表现就是「换机型/换版本后画面坏掉」。
+                com.winlator.core.DeviceSupport.Route route =
+                        com.winlator.core.DeviceSupport.route(this);
+                String wantDriver = com.winlator.core.DeviceSupport.driverFor(route);
+                String wantWrapper = com.winlator.core.DeviceSupport.dxwrapperFor(route);
+
+                if (!wantDriver.equals(graphicsDriver) || !wantWrapper.equals(dxwrapper)) {
+                    paLog("图形路线: " + com.winlator.core.DeviceSupport.describe(route)
+                            + " | " + graphicsDriver + " / " + dxwrapper
+                            + " -> " + wantDriver + " / " + wantWrapper);
+                    graphicsDriver = wantDriver;
+                    dxwrapper = wantWrapper;
+                }
+                else {
+                    paLog("图形路线: " + com.winlator.core.DeviceSupport.describe(route)
+                            + " | " + graphicsDriver + " / " + dxwrapper + "（已是该路线）");
+                }
+            }
+
+            // virgl 这条 GL 路径在本机是彻底不通的：12-05 的日志里它对 552 次
+            // PA_PERF 采样贡献了 0 帧，全程 (waiting frames)，表现就是进游戏黑屏。
+            // 原因在 GraphicsDrivers 里也写着：virgl 包里没有 libEGL.so.1，
+            // box64 桥接 opengl32 时报 "Error initializing native libEGL.so.1"，
+            // 随后 DX 渲染器起不来、没有任何 MESA 初始化。换成 zink 后同一台设备
+            // 能跑（turnip,zink 实测最大 62fps，vortek,zink 最大 214fps）。
+            //
+            // 这里放在 parseIdentifiers 之前，是因为 graphicsDriver 可能来自
+            // 容器，也可能来自快捷方式（上一段的 shortcut.getExtra 优先级更高），
+            // 只改容器压不住快捷方式里存的旧值。
+            if (graphicsDriver != null && graphicsDriver.toLowerCase(java.util.Locale.US).contains(GraphicsDrivers.VIRGL)) {
+                String fixed = graphicsDriver.replaceAll("(?i)" + GraphicsDrivers.VIRGL, GraphicsDrivers.ZINK);
+                paLog("纠正图形驱动: " + graphicsDriver + " -> " + fixed
+                        + "（virgl 无 libEGL.so.1，实测 552 次采样 0 帧）");
+                graphicsDriver = fixed;
+                // 快捷方式里的副本也要写回去，否则下次启动又被它盖掉。
+                if (shortcut != null) {
+                    shortcut.putExtra("graphicsDriver", fixed);
+                    shortcut.saveData();
                 }
             }
 
@@ -322,7 +392,10 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             @Override
             public void onMapWindow(Window window) {
                 if (!flags[0] && window.isRenderable() && !window.getClassName().isEmpty()) {
-                    if (!KIOSK_MODE) xServerView.getRenderer().setCursorVisible(true);
+                    // 光标恢复显示。以前这里是 if (!KIOSK_MODE) ...，
+                    // 而 KIOSK_MODE 硬编码为 true，导致光标从头到尾都是隐藏的，
+                    // 玩家在游戏里看不到鼠标指针。
+                    xServerView.getRenderer().setCursorVisible(true);
                     preloaderDialog.closeOnUiThread();
                     flags[0] = true;
                 }
@@ -783,9 +856,12 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         capturePointerOnExternalMouse = preferences.getBoolean("capture_pointer_on_external_mouse", true);
         touchpadView = new TouchpadView(this, xServer, capturePointerOnExternalMouse);
         touchpadView.setSensitivity(globalCursorSpeed);
-        // 默认开启「触点直指」：手指按到哪里，鼠标指针就到哪里再点击，而不是像笔记本
-        // 触控板那样相对拖动指针。监狱建筑师是二维俯视鼠标游戏，相对拖动几乎没法操作。
-        touchpadView.setMoveCursorToTouchpoint(preferences.getBoolean("move_cursor_to_touchpoint", true));
+        // 「触点直指」默认关闭：手指按到哪里光标就跳到哪里，那是绝对定位，
+        // 手指一动光标整屏飞。玩家要的是笔记本触控板那种相对滑动 ——
+        // 手指滑一段距离，光标按位移移动，松手后光标留在原地。
+        // 注意这个默认值必须和 SettingsFragment 里同一个键的默认值保持一致，
+        // 之前这里是 true、设置页是 false，界面上显示「未勾选」但实际是跟手的。
+        touchpadView.setMoveCursorToTouchpoint(preferences.getBoolean("move_cursor_to_touchpoint", false));
         // Kiosk 模式不提供抽屉（抽屉里有容器列表/设置的入口），四指轻点改成无操作。
         if (!KIOSK_MODE) {
             touchpadView.setFourFingersTapCallback(() -> {
@@ -808,7 +884,11 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         // 视角/建造切换按钮：手机上这两个需求同时存在 —— 平时单指拖动要移动地图视角，
         // 建造时单指拖动要能拉墙铺地。用一个小按钮显式切换，比猜用户意图可靠。
         // 整段用 try 包住：这个按钮只是操作便利性，绝不能因为它抛异常导致整个游戏起不来。
-        if (KIOSK_MODE) {
+        //
+        // 默认关闭：这些独立悬浮按钮（模式/旋转/ESC/键盘 + 悬浮方向键）会叠在
+        // input controls 的虚拟按键上面，屏幕上同时出现两套控制。现在统一由
+        // profile 管理（R 键顶替了「旋转」），需要时把开关改回 true 即可恢复。
+        if (KIOSK_MODE && SHOW_LEGACY_BUTTONS) {
             try {
                 modeButton = new android.widget.TextView(this);
                 modeButton.setTextSize(14);
@@ -835,6 +915,11 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             }
         }
 
+        // 键盘按钮单独保留：存档命名、玩家名、自定义监狱名这些地方必须能打字。
+        // 它原本跟着「模式/旋转/ESC」那组悬浮按钮一起被 SHOW_LEGACY_BUTTONS 关掉了，
+        // 但那组是布局控制，这个是输入能力，两者不该绑在一起。
+        if (KIOSK_MODE) buildKeyboardButton(rootView);
+
         if (container != null && container.getHUDMode() != FrameRating.Mode.DISABLED.ordinal()) {
             frameRating = new FrameRating(this);
             frameRating.setMode(FrameRating.Mode.values()[container.getHUDMode()]);
@@ -854,16 +939,108 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             buildPerfHud(rootView);
         }
 
+        // 虚拟按键：统一加载 RTS（id=1）。
+        //
+        // 关键：这段**不能**放在 if (shortcut != null) 里。
+        // XServerDisplayActivity:244 只在传了 shortcutPath 时才创建 shortcut，
+        // 玩家从主界面直接点容器启动时 shortcut 是 null —— 那样整段被跳过，
+        // 虚拟按键压根不加载，布局改多少次屏幕上都看不到变化。
         if (shortcut != null) {
-            String controlsProfile = shortcut.getExtra("controlsProfile");
-            if (!controlsProfile.isEmpty()) {
-                ControlsProfile profile = inputControlsManager.getProfile(Integer.parseInt(controlsProfile));
-                if (profile != null) showInputControls(profile);
+            String previous = shortcut.getExtra("controlsProfile");
+            if (!"1".equals(previous)) {
+                shortcut.putExtra("controlsProfile", "1");
+                shortcut.saveData();
             }
+        }
+
+        String verName;
+        try {
+            verName = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+        }
+        catch (Throwable t) {
+            verName = "?";
+        }
+
+        ControlsProfile profile = null;
+        try {
+            profile = inputControlsManager.getProfile(1);
+        }
+        catch (Throwable t) {
+            android.util.Log.e("PAInput", "加载 RTS 方案失败: " + t);
+        }
+        if (profile != null) {
+            showInputControls(profile);
+            android.util.Log.e("PAInput", "虚拟按键方案: id=" + profile.id
+                    + " name=" + profile.getName()
+                    + " shortcut=" + (shortcut == null ? "null(直接启动容器)" : "有")
+                    + " 触屏按键开关=" + inputControlsView.isShowTouchscreenControls()
+                    + " 版本=" + verName);
+            try {
+                com.winlator.debug.DebugLog.e("Graphics", "虚拟按键方案: "
+                        + profile.getName() + " (id=" + profile.id + ")");
+            }
+            catch (Throwable ignored) { }
+        }
+        else {
+            android.util.Log.w("PAInput", "RTS 方案加载失败（id=1 找不到） 版本=" + verName);
         }
 
         if (MainActivity.DEBUG_MODE) rootView.addView(AppUtils.createDebugMsgTextView(this));
         AppUtils.observeSoftKeyboardVisibility(drawerLayout, renderer::setScreenOffsetYRelativeToCursor);
+    }
+
+    /**
+     * 游戏内布局编辑：打开后可以直接在画面上拖动按键，松手即保存。
+     *
+     * 复用的是 InputControlsView 里已有的 editMode 拖动逻辑：
+     * ACTION_MOVE 时按 snappingSize 网格移动元素，ACTION_UP 时 profile.save()。
+     * 那个分支只在 editMode 为 true 时生效，正常游玩时走的是按键触发分支，
+     * 两者互斥，所以不会出现「拖一下就误触按键」。
+     *
+     * 编辑期间在顶部放一个「完成」按钮，点了退出编辑并把位置写回
+     * files/profiles/controls-1.icp。
+     */
+    private void enterLayoutEditor() {
+        final android.widget.FrameLayout root = findViewById(R.id.FLXServerDisplay);
+        if (root == null) return;
+
+        inputControlsView.setEditMode(true);
+        inputControlsView.setOverlayOpacity(0.5f);
+        inputControlsView.invalidate();
+
+        final float density = getResources().getDisplayMetrics().density;
+        final int pad = (int)(12 * density);
+
+        final android.widget.TextView done = new android.widget.TextView(this);
+        done.setText("完成");
+        done.setTextSize(16);
+        done.setTextColor(0xFFFFFFFF);
+        done.setBackgroundColor(0xFF1565C0);
+        done.setPadding(pad * 2, pad, pad * 2, pad);
+        android.widget.FrameLayout.LayoutParams lp = new android.widget.FrameLayout.LayoutParams(
+                android.widget.FrameLayout.LayoutParams.WRAP_CONTENT,
+                android.widget.FrameLayout.LayoutParams.WRAP_CONTENT);
+        lp.gravity = android.view.Gravity.TOP | android.view.Gravity.CENTER_HORIZONTAL;
+        lp.topMargin = pad * 3;
+        done.setLayoutParams(lp);
+        done.setOnClickListener(v -> {
+            inputControlsView.setEditMode(false);
+            inputControlsView.setOverlayOpacity(
+                    com.winlator.widget.InputControlsView.DEFAULT_OVERLAY_OPACITY);
+            ControlsProfile p = inputControlsView.getProfile();
+            if (p != null) p.save();
+            inputControlsView.invalidate();
+            root.removeView(done);
+            android.widget.Toast.makeText(this, "按键位置已保存",
+                    android.widget.Toast.LENGTH_SHORT).show();
+            android.util.Log.e("PAInput", "布局编辑: 已保存按键位置");
+        });
+        root.addView(done);
+
+        android.widget.Toast.makeText(this,
+                "拖动按键调整位置，完成后点上方「完成」",
+                android.widget.Toast.LENGTH_LONG).show();
+        android.util.Log.e("PAInput", "布局编辑: 进入编辑模式");
     }
 
     private void showInputControlsDialog() {
@@ -893,6 +1070,16 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
 
         final CheckBox cbShowTouchscreenControls = dialog.findViewById(R.id.CBShowTouchscreenControls);
         cbShowTouchscreenControls.setChecked(inputControlsView.isShowTouchscreenControls());
+
+        // 游戏内直接拖动按键调整位置，不用退出到主界面的编辑器。
+        dialog.findViewById(R.id.BTAdjustLayout).setOnClickListener((v) -> {
+            if (inputControlsView.getProfile() == null) {
+                android.widget.Toast.makeText(this, "虚拟按键未启用", android.widget.Toast.LENGTH_SHORT).show();
+                return;
+            }
+            dialog.dismiss();
+            enterLayoutEditor();
+        });
 
         dialog.findViewById(R.id.BTSettings).setOnClickListener((v) -> {
             int position = sProfile.getSelectedItemPosition();
@@ -935,7 +1122,8 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             touchpadView.setEnabled(false);
         }
         else {
-            if (!KIOSK_MODE) renderer.setCursorVisible(true);
+            // 同样去掉 KIOSK_MODE 判断：否则启用了虚拟按键也仍然看不到光标。
+            renderer.setCursorVisible(true);
             touchpadView.setEnabled(true);
         }
 
@@ -1004,13 +1192,22 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
      */
     private void logKeyFocus() {
         try {
-            com.winlator.xserver.Window fw = xServer.windowManager.getFocusedWindow();
-            String name = fw == null ? "null" : ("[" + fw.getName() + "|" + fw.getClassName() + "]");
-            android.util.Log.i("PA_TOUCH", "FOCUS " + name
+            android.util.Log.i("PA_TOUCH", "FOCUS " + describeFocusedWindow()
                     + " ptr=(" + xServer.pointer.getX() + "," + xServer.pointer.getY() + ")"
                     + " screen=" + xServer.screenInfo.width + "x" + xServer.screenInfo.height);
         } catch (Exception e) {
             android.util.Log.i("PA_TOUCH", "FOCUS log failed: " + e);
+        }
+    }
+
+    /** 当前 X 焦点的可读描述，用于把「事件投给谁了」写进日志。 */
+    private String describeFocusedWindow() {
+        try {
+            com.winlator.xserver.Window fw = xServer.windowManager.getFocusedWindow();
+            if (fw == null) return "null";
+            return "[" + fw.getName() + "|" + fw.getClassName() + "]";
+        } catch (Exception e) {
+            return "读取失败:" + e;
         }
     }
 
@@ -1037,9 +1234,33 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         rotateButton.setBackgroundColor(0x885A3E8C);
         rotateButton.setOnClickListener(v -> {
             if (xServer == null) return;
+            // 坑一：按键事件是按「指针下那个窗口」派发的（见 InputDeviceManager
+            // .onPointerButtonPress）。pointWindow 只在指针移动时更新，点这个按钮
+            // 并不会移动指针，所以它可能是上一次触摸留下的旧值，甚至从未更新过 ——
+            // 中键就会被派发给错误的窗口，游戏收不到，表现为「点了按钮，物体不转」。
+            // 这里用当前坐标回填一次：坐标不变，只刷新窗口归属，待放置物体不会跳位。
+            xServer.injectPointerMove(xServer.pointer.getX(), xServer.pointer.getY());
+            // 上一次点击的松开回调可能还没执行（间隔小于 ROTATE_RELEASE_DELAY_MS 时
+            // 连点）。若不先松开，Pointer.setButton 判定「已经是按下状态」就跳过 press，
+            // 这一次点击会被吞掉。先做一次幂等松开：没按下时它什么也不做。
+            if (xServer.pointer.isButtonPressed(com.winlator.xserver.Pointer.Button.BUTTON_MIDDLE)) {
+                xServer.injectPointerButtonRelease(com.winlator.xserver.Pointer.Button.BUTTON_MIDDLE);
+            }
             xServer.injectPointerButtonPress(com.winlator.xserver.Pointer.Button.BUTTON_MIDDLE);
-            xServer.injectPointerButtonRelease(com.winlator.xserver.Pointer.Button.BUTTON_MIDDLE);
-            android.util.Log.i("PA_TOUCH", "ROTATE middle click");
+
+            // 坑二：press 和 release 紧挨着执行会落在同一帧里。PA 是帧驱动的，
+            // 轮询时只看到「中键已松开」，检测不到按下的边沿，物体不会旋转。
+            // 隔几帧再松开，让它有机会观察到这次点击。
+            rotateButton.postDelayed(() -> {
+                if (xServer == null) return;
+                xServer.injectPointerButtonRelease(com.winlator.xserver.Pointer.Button.BUTTON_MIDDLE);
+                android.util.Log.i("PA_TOUCH", "ROTATE 中键点击 · ptr=("
+                        + xServer.pointer.getX() + "," + xServer.pointer.getY() + ")"
+                        + " 已松开");
+            }, ROTATE_RELEASE_DELAY_MS);
+            android.util.Log.i("PA_TOUCH", "ROTATE 中键按下 · ptr=("
+                    + xServer.pointer.getX() + "," + xServer.pointer.getY() + ")"
+                    + " 焦点=" + describeFocusedWindow());
         });
 
         // 把「模式」按钮从 rootView 挪进纵向容器，各按钮之间留 12dp 间距。
@@ -1253,6 +1474,31 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
     }
 
     /** 统一的文字按钮外观（模式 / 旋转 / ESC / 键盘共用，保证在屏幕上看起来是一套） */
+    /**
+     * 键盘按钮：弹出系统输入法，把打出来的字逐个注入游戏。
+     *
+     * 放在右上角。左上角已经被性能 HUD 和移动圆盘占住，
+     * 之前它挤在「模式/旋转/ESC」那一列里，四个按钮互相压着。
+     */
+    private void buildKeyboardButton(android.widget.FrameLayout rootView) {
+        try {
+            keyboardButton = makeTextKeyButton("键盘", 0x88374E6B);
+            keyboardButton.setOnClickListener(v -> showGameKeyboard(rootView));
+            android.widget.FrameLayout.LayoutParams lp = new android.widget.FrameLayout.LayoutParams(
+                    android.widget.FrameLayout.LayoutParams.WRAP_CONTENT,
+                    android.widget.FrameLayout.LayoutParams.WRAP_CONTENT);
+            lp.gravity = android.view.Gravity.TOP | android.view.Gravity.END;
+            lp.rightMargin = 24;
+            lp.topMargin = 72;
+            rootView.addView(keyboardButton, lp);
+            android.util.Log.i("PA_TOUCH", "键盘按钮已恢复（右上角）");
+        }
+        catch (Exception e) {
+            keyboardButton = null;
+            android.util.Log.e("PA_TOUCH", "键盘按钮创建失败", e);
+        }
+    }
+
     private android.widget.TextView makeTextKeyButton(String label, int color) {
         android.widget.TextView b = new android.widget.TextView(this);
         b.setText(label);
@@ -1323,15 +1569,15 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
                         xServer.injectPointerMove(xServer.screenInfo.width / 2,
                                                   xServer.screenInfo.height / 2);
                         xServer.injectKeyPress(keycode);
-                        logKeyFocus();
+                        if (DEBUG_INPUT_UI) logKeyFocus();
                     }
-                    android.util.Log.i("PA_TOUCH", "DPAD down " + keycode);
+                    if (DEBUG_INPUT_UI) android.util.Log.i("PA_TOUCH", "DPAD down " + keycode);
                     return true;
                 case android.view.MotionEvent.ACTION_UP:
                 case android.view.MotionEvent.ACTION_CANCEL:
                     v.setBackgroundColor(0x77000000);
                     if (xServer != null) xServer.injectKeyRelease(keycode);
-                    android.util.Log.i("PA_TOUCH", "DPAD up " + keycode);
+                    if (DEBUG_INPUT_UI) android.util.Log.i("PA_TOUCH", "DPAD up " + keycode);
                     return true;
             }
             return false;
@@ -1385,7 +1631,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
 
         if (!touchpadView.isEnabled()) {
             touchpadView.setEnabled(true);
-            if (!KIOSK_MODE) xServerView.getRenderer().setCursorVisible(true);
+            xServerView.getRenderer().setCursorVisible(true);
         }
 
         inputControlsView.invalidate();
@@ -1489,6 +1735,46 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
 
                 if (changed || MainActivity.DEBUG_MODE) TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, this, "graphics_driver/gladio-"+DefaultVersion.GLADIO+".tzst", rootDir);
                 break;
+        }
+
+        // zink / virgl / turnip / vortek 四个包里都没有 libEGL.so.1，只有 gladio 有。
+        // 缺了它，box64 桥接 wine 的 opengl32 时直接失败：
+        //   [guest] [BOX64] Error initializing native libEGL.so.1
+        //           (libEGL.so.1: cannot open shared object file)
+        // 随后 GL 起不来，explorer/PA64 空转十几秒就 status=0 退出，表现为「不能玩」。
+        // 骁龙 12-06 那份日志走的就是 A 路线（zink），正是死在这一步。
+        if (!graphicsDriver[1].equals(GraphicsDrivers.GLADIO)) ensureLibEgl(rootDir);
+    }
+
+    /**
+     * 保证 rootfs 里有 libEGL.so.1。
+     *
+     * 只从 gladio 包里取这一个文件：整包解开会把 libGL.so.1.7.0 一起覆盖掉，
+     * 那正好是 zink 的 GL 实现，等于把 A 路线换成 B 路线。
+     * 先解到临时目录，再单独拷过来，避免误伤。
+     */
+    private void ensureLibEgl(File rootDir) {
+        try {
+            File target = new File(rootDir, "usr/lib/libEGL.so.1");
+            if (target.isFile() && target.length() > 0) return;
+
+            File tmp = new File(getCacheDir(), "egl-bridge");
+            com.winlator.core.FileUtils.delete(tmp);
+            boolean ok = TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, this,
+                    "graphics_driver/gladio-" + DefaultVersion.GLADIO + ".tzst", tmp);
+            File src = new File(tmp, "usr/lib/libEGL.so.1");
+            if (ok && src.isFile() && src.length() > 0) {
+                target.getParentFile().mkdirs();
+                com.winlator.core.FileUtils.copy(src, target);
+                paLog("EGL 桥接: 已从 gladio 包补入 libEGL.so.1 (" + target.length() + " 字节)");
+            }
+            else {
+                paLog("EGL 桥接: gladio 包里没找到 libEGL.so.1，GL 可能起不来");
+            }
+            com.winlator.core.FileUtils.delete(tmp);
+        }
+        catch (Throwable th) {
+            paLog("EGL 桥接失败: " + th);
         }
     }
 

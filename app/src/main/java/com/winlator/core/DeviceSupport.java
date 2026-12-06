@@ -59,6 +59,50 @@ public final class DeviceSupport {
         }
     }
 
+    // ---------------------------------------------------------------- A / B 路线
+
+    /**
+     * 两条显卡路线。
+     *
+     * A_VULKAN：Adreno / 骁龙 / 一切非华为 → vortek + zink，DX 走 DXVK。
+     *           zink 把桌面 OpenGL 翻成 Vulkan，固定管线语义完整，贴图正确。
+     *
+     * B_OPENGL：华为 Kirin / Mali / Maleoon → vortek + gladio，DX 走 wined3d。
+     *           Mali 上建不出 Vulkan device，zink 直接 VK_ERROR_EXTENSION_NOT_PRESENT，
+     *           只能用原生 GLES；代价是 gladio 翻译固定管线时纹理坐标会错位。
+     *
+     * 判断只依据 GPU 是否 Adreno：荣耀也有骁龙机型，那些该走 A。
+     */
+    public enum Route { A_VULKAN, B_OPENGL }
+
+    public static Route route(Context context) {
+        if (isHuawei()) {
+            try {
+                if (GPUHelper.getAdrenoModelId(context) <= 0) return Route.B_OPENGL;
+            }
+            catch (Throwable t) {
+                return Route.B_OPENGL;
+            }
+        }
+        return Route.A_VULKAN;
+    }
+
+    public static String driverFor(Route route) {
+        return route == Route.B_OPENGL
+                ? GraphicsDrivers.VORTEK + "," + GraphicsDrivers.GLADIO
+                : GraphicsDrivers.VORTEK + "," + GraphicsDrivers.ZINK;
+    }
+
+    public static String dxwrapperFor(Route route) {
+        return route == Route.B_OPENGL ? DXWrappers.WINED3D : DXWrappers.DXVK;
+    }
+
+    public static String describe(Route route) {
+        return route == Route.B_OPENGL
+                ? "B 路线（非 Adreno → gladio + wined3d）"
+                : "A 路线（Adreno → zink + dxvk）";
+    }
+
     /**
      * GL 驱动降级。
      * zink 要 Vulkan device，华为上建不出来 → 换成 gladio（自带 libEGL）。

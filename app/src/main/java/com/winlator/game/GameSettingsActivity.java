@@ -30,6 +30,12 @@ public class GameSettingsActivity extends Activity {
     };
     private static final String[] RESOLUTION_LABELS = {"480P", "720P", "1080P", "1.5K", "2K", "2.5K", "4K"};
 
+    /**
+     * 分辨率只管画质，不再兼管界面大小。
+     * （曾经在这里标注「界面最大/较小」引导玩家降分辨率，那是拿画质换字号，已撤掉。）
+     */
+    private static final String[] TIER_UI_HINT = {"", "", "", "", "", "", ""};
+
     /** 档位对应的虚拟屏幕尺寸（标准分辨率）。 */
     public static String resolveSize(android.content.Context ctx, int tierIndex) {
         int i = Math.max(0, Math.min(TIER_SIZES.length - 1, tierIndex));
@@ -39,7 +45,9 @@ public class GameSettingsActivity extends Activity {
     /** 档位对应的显示文案（含实际像素）。 */
     public static String labelForTier(android.content.Context ctx, int tierIndex) {
         int i = Math.max(0, Math.min(RESOLUTION_LABELS.length - 1, tierIndex));
-        return RESOLUTION_LABELS[i] + " · " + resolveSize(ctx, i);
+        String base = RESOLUTION_LABELS[i] + " · " + resolveSize(ctx, i);
+        String hint = TIER_UI_HINT[Math.min(i, TIER_UI_HINT.length - 1)];
+        return hint.isEmpty() ? base : base + " · " + hint;
     }
     private static final String[] PRESETS = {"STABILITY", "INTERMEDIATE", "PERFORMANCE"};
     private static final String[] PRESET_LABELS = {"省电模式", "均衡模式", "性能优先"};
@@ -75,7 +83,8 @@ public class GameSettingsActivity extends Activity {
 
         tvResolution = findViewById(R.id.TVResolution);
         tvPreset = findViewById(R.id.TVPreset);
-        swFps = findViewById(R.id.SWFps);
+        updateUiScaleLabel();
+        updateResetInputLabel();        swFps = findViewById(R.id.SWFps);
         swDebug = findViewById(R.id.SWDebug);
         tvFpsNotice = findViewById(R.id.TVFpsNotice);
 
@@ -93,6 +102,10 @@ public class GameSettingsActivity extends Activity {
         findViewById(R.id.BtnResetDefaults).setOnClickListener(v -> resetDefaults());
 
         findViewById(R.id.RowResolution).setOnClickListener(v -> pickResolution());
+        findViewById(R.id.RowUiScale).setOnClickListener(v -> pickUiScale());
+        findViewById(R.id.RowGfxDriver).setOnClickListener(v -> pickGfxDriver());
+        updateGfxDriverLabel();
+        findViewById(R.id.RowResetInput).setOnClickListener(v -> resetInputLayout());
         findViewById(R.id.RowPreset).setOnClickListener(v -> pickPreset());
         findViewById(R.id.RowRepair).setOnClickListener(v -> repair());
         findViewById(R.id.RowUpdate).setOnClickListener(v -> checkUpdateNow());
@@ -141,11 +154,22 @@ public class GameSettingsActivity extends Activity {
         loadValues();
     }
 
-    /** 上传 DEBUG 日志：结果写在这一行的副标题上，不弹 Toast 打断操作。 */
+    /**
+     * 上传 DEBUG 日志：结果写在这一行的副标题上，不弹 Toast 打断操作。
+     *
+     * 加 uploadingLog 挡连点：一次上传要读整份日志 + gzip + 走网络，约 0.4 秒，
+     * 这期间副标题虽然变成「正在上传…」，但按钮本身还能点，实测会被连点 7 次。
+     */
+    private boolean uploadingLog;
+
     private void uploadDebugLog() {
+        if (uploadingLog) return;
+        uploadingLog = true;
+
         final TextView state = findViewById(R.id.TVUploadLogState);
         if (state != null) state.setText("正在上传…");
         com.winlator.debug.LogUploader.uploadAsync(this, out -> {
+            uploadingLog = false;
             if (isFinishing()) return;
             TextView s = findViewById(R.id.TVUploadLogState);
             if (s == null) return;
@@ -284,7 +308,7 @@ public class GameSettingsActivity extends Activity {
                 .putInt(KEY_RESOLUTION, qualityIndex)
                 .apply();
         updateQualityCardsUi(qualityIndex);
-        tvResolution.setText(RESOLUTION_LABELS[qualityIndex]);
+        tvResolution.setText(labelForTier(this, qualityIndex));
         applyToContainer();
     }
 
@@ -307,8 +331,10 @@ public class GameSettingsActivity extends Activity {
                 .putInt(KEY_PRESET, 2)
                 .putBoolean(KEY_FPS, true)
                 .putBoolean(KEY_DEBUG_HUD, false)
+                .putInt(KEY_UI_SCALE, 0)
                 .apply();
         loadValues();
+        updateUiScaleLabel();
         Toast.makeText(this, "已恢复推荐预设 (60 FPS / 720P 均衡模式)", Toast.LENGTH_SHORT).show();
     }
 
@@ -342,6 +368,201 @@ public class GameSettingsActivity extends Activity {
                 .show();
     }
 
+    // ─────────────────────────────────────────────────────────────────────
+    // 游戏内界面大小（纯 DPI，不动分辨率）
+    //
+    // 玩家反馈「文字 UI 太小」。Prison Architect 的 exe 自带 manifest
+    // dpiAware>true，并导入 GetDeviceCaps / GetDpiForMonitor —— 它是 DPI-aware 的，
+    // 会按系统 DPI 自己放大界面元素，而不是让系统位图拉伸。
+    //
+    // 所以正确做法是只调 DPI，渲染分辨率保持不动。
+    // 早先的版本把「界面变大」实现成「把分辨率降到 720P/480P」，那是拿画质换字号，
+    // 已经撤掉：分辨率归分辨率，界面大小归 DPI，两件事分开。
+    // ─────────────────────────────────────────────────────────────────────
+
+    /** LogPixels 取值：96=100%，120=125%，144=150%，168=175%，192=200% */
+    private static final int[] UI_SCALE_DPI = {96, 120, 144, 168, 192};
+    private static final String[] UI_SCALE_LABELS = {
+            "标准（100%）",
+            "大（125%）",
+            "很大（150%）",
+            "特大（175%）",
+            "最大（200%）",
+    };
+    private static final String KEY_UI_SCALE = "opt_ui_scale";
+
+    /**
+     * 渲染驱动覆盖。
+     *
+     * gladio 把桌面 GL 1.x 固定管线翻译成 GLES shader，纹理坐标会错位 ——
+     * 原始 RTS 画面的表现就是墙面贴图全错、铺满拉伸的字样。二进制里只有
+     * GLADIO_NO_ERROR 一个开关，没有能纠正纹理的选项，所以只能换驱动对比。
+     *
+     * 华为 Kirin 上 zink 要 Vortek 的 ICD（那是 Adreno 专用）多半起不来，
+     * 但 Mirage/新麒麟上未必，留给用户自己试。选自动就按机型走默认。
+     */
+    private static final String KEY_GFX_DRIVER = "pa_gfx_override";
+
+    private static final String[] GFX_LABELS = {
+            "自动（按机型选）",
+            "Gladio · OpenGL ES（能开但贴图可能错）",
+            "Zink · Vulkan 转译（贴图正确，可能起不来）",
+            "VirGL · 虚拟 GL（备选）",
+    };
+
+    private static final String[] GFX_VALUES = {
+            "",
+            "vortek,gladio",
+            "vortek,zink",
+            "vortek,virgl",
+    };
+
+    private void updateGfxDriverLabel() {
+        String cur = getSharedPreferences(PREFS, MODE_PRIVATE).getString(KEY_GFX_DRIVER, "");
+        if (cur == null) cur = "";
+        int idx = 0;
+        for (int i = 0; i < GFX_VALUES.length; i++) {
+            if (GFX_VALUES[i].equalsIgnoreCase(cur)) { idx = i; break; }
+        }
+        TextView tv = findViewById(R.id.TVGfxDriver);
+        if (tv != null) tv.setText(GFX_LABELS[idx]);
+    }
+
+    private void pickGfxDriver() {
+        String cur = getSharedPreferences(PREFS, MODE_PRIVATE).getString(KEY_GFX_DRIVER, "");
+        if (cur == null) cur = "";
+        int idx = 0;
+        for (int i = 0; i < GFX_VALUES.length; i++) {
+            if (GFX_VALUES[i].equalsIgnoreCase(cur)) { idx = i; break; }
+        }
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("渲染驱动")
+                .setSingleChoiceItems(GFX_LABELS, idx, (dialog, which) -> {
+                    getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                            .putString(KEY_GFX_DRIVER, GFX_VALUES[which]).apply();
+                    updateGfxDriverLabel();
+                    dialog.dismiss();
+                    String msg = which == 0 ? "已恢复自动选择，下次进游戏生效"
+                            : "已设为 " + GFX_LABELS[which].split(" · ")[0] + "，下次进游戏生效";
+                    Toast.makeText(this, msg, Toast.LENGTH_SHORT).show();
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void updateUiScaleLabel() {
+        int idx = Math.max(0, Math.min(UI_SCALE_LABELS.length - 1,
+                getSharedPreferences(PREFS, MODE_PRIVATE).getInt(KEY_UI_SCALE, 0)));
+        TextView tv = findViewById(R.id.TVUiScale);
+        if (tv != null) tv.setText(UI_SCALE_LABELS[idx]);
+    }
+
+    private void pickUiScale() {
+        int cur = Math.max(0, Math.min(UI_SCALE_LABELS.length - 1,
+                getSharedPreferences(PREFS, MODE_PRIVATE).getInt(KEY_UI_SCALE, 0)));
+        // 只放选项，不塞说明文字：setMessage 会和 setSingleChoiceItems 抢内容区，
+        // 列表被挤到看不见，点开等于只有一段提示。
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("游戏内界面大小")
+                .setSingleChoiceItems(UI_SCALE_LABELS, cur, (dialog, which) -> {
+                    getSharedPreferences(PREFS, MODE_PRIVATE).edit().putInt(KEY_UI_SCALE, which).apply();
+                    updateUiScaleLabel();
+                    applyToContainer();
+                    dialog.dismiss();
+                })
+                .show();
+    }
+
+    /** 把 LogPixels 写进 prefix 的 user.reg；具体实现见 GameProvisioner.applyUiScaleDpi */
+    private void applyUiScaleDpiNow() {
+        GameProvisioner.applyUiScaleDpi(this);
+    }
+
+    // ─────────────────────────────────────────────────────────────────────
+    // 虚拟按键布局：手动重置 + 状态显示
+    //
+    // assets 里的布局是靠版本号推送到 files/profiles/controls-1.icp 的，而
+    // FileUtils.copy 内部 catch(IOException) 是空的 —— 复制失败没有任何提示，
+    // 从外面完全看不出到底写没写进去。这里给一个手动入口，
+    // 点一下立刻复制，并用 Toast 报出实际字节数，能当场确认结果。
+    // ─────────────────────────────────────────────────────────────────────
+
+    private java.io.File builtinLayoutFile() {
+        return new java.io.File(com.winlator.inputcontrols.InputControlsManager.getProfilesDir(this),
+                "controls-1.icp");
+    }
+
+    private void updateResetInputLabel() {
+        TextView tv = findViewById(R.id.TVResetInput);
+        if (tv == null) return;
+        java.io.File f = builtinLayoutFile();
+        String ver;
+        try {
+            ver = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+        }
+        catch (Throwable t) {
+            ver = "未知版本";
+        }
+        if (!f.isFile()) {
+            tv.setText(ver + " · 布局文件不存在，点一下写入");
+            return;
+        }
+        boolean hasMouseButtons = false;
+        try (java.io.BufferedReader r = new java.io.BufferedReader(
+                new java.io.InputStreamReader(new java.io.FileInputStream(f)))) {
+            StringBuilder sb = new StringBuilder();
+            String line;
+            while ((line = r.readLine()) != null) sb.append(line);
+            hasMouseButtons = sb.indexOf("MOUSE_LEFT_BUTTON") >= 0;
+        }
+        catch (Throwable ignored) { }
+
+        // 游戏内实际加载到多少个按键（由 ControlsProfile.loadElements 落盘）。
+        // 「文件是新的」和「游戏内真拿到了新的」是两件事，这行用来区分。
+        String loaded = "";
+        java.io.File diag = new java.io.File(getFilesDir(), "last-layout-load.txt");
+        if (diag.isFile()) {
+            try (java.io.BufferedReader r = new java.io.BufferedReader(
+                    new java.io.InputStreamReader(new java.io.FileInputStream(diag)))) {
+                String line;
+                while ((line = r.readLine()) != null) {
+                    if (line.startsWith("elements=")) {
+                        loaded = " · 上次进游戏加载 " + line.substring("elements=".length()) + " 键";
+                    }
+                }
+            }
+            catch (Throwable ignored) { }
+        }
+
+        tv.setText(ver + " · " + f.length() + " 字节 · "
+                + (hasMouseButtons ? "已含独立左右键" : "仍是旧版布局") + loaded);
+    }
+
+    private void resetInputLayout() {
+        try {
+            java.io.File target = builtinLayoutFile();
+            long before = target.isFile() ? target.length() : -1;
+            com.winlator.core.FileUtils.copy(this,
+                    "inputcontrols/profiles/controls-1.icp", target);
+            long after = target.isFile() ? target.length() : -1;
+            updateResetInputLabel();
+
+            String msg;
+            if (after <= 0) msg = "写入失败，目标文件不存在";
+            else if (after == before) msg = "已写入 " + after + " 字节（内容没有变化）";
+            else msg = "已重置为 " + after + " 字节";
+
+            android.widget.Toast.makeText(this, msg + "，重新进游戏生效",
+                    android.widget.Toast.LENGTH_LONG).show();
+            android.util.Log.e("PAInput", "手动重置布局: " + msg + " -> " + target.getAbsolutePath());
+        }
+        catch (Throwable t) {
+            android.widget.Toast.makeText(this, "重置失败: " + t,
+                    android.widget.Toast.LENGTH_LONG).show();
+            android.util.Log.e("PAInput", "手动重置布局失败: " + t);
+        }
+    }
+
     private void pickPreset() {
         new android.app.AlertDialog.Builder(this)
                 .setTitle("调度策略与模式")
@@ -370,16 +591,30 @@ public class GameSettingsActivity extends Activity {
         container.setBox64Preset(PRESETS[Math.max(0, Math.min(2, pi))]);
         container.setHUDMode((byte) (fps ? 1 : 0));
 
-        // 帧率限制注入到 DXVK 环境变量
+        // 帧率限制注入到 DXVK 环境变量。
+        //
+        // 这里必须先折叠空白再处理：旧版本用 replaceAll("DXVK_FRAME_RATE=\\d+", "")
+        // 只删值不删两侧空格，一旦 DXVK_FRAME_RATE 不在串尾（比如用户后来又加了
+        // 别的变量），就会留下中间双空格。EnvVars 解析双空格会切出空片段，
+        // 旧版解析器对它 substring(0, -1) 直接抛异常 —— 启动链断在
+        // setupXEnvironment，表现是进游戏黑屏、guest 从未启动。
+        //
+        // SDL_AUDIODRIVER=dummy 不能加：它会让 SDL 走丢弃型驱动，
+        // 音频链路（android_aserver → ALSAServer → AudioTrack）完全不被调用。
         String envVars = container.getEnvVars();
         if (envVars == null) envVars = "";
-        // 顺手清掉静音驱动：设置页保存时不该把这个坑再写回容器
-        envVars = envVars.replaceAll("\\s*SDL_AUDIODRIVER=dummy\\s*", " ").trim();
-        envVars = envVars.replaceAll("DXVK_FRAME_RATE=\\d+", "").trim();
+        envVars = envVars.replaceAll("\\s+", " ").trim();
+        envVars = envVars.replaceAll("\\s*DXVK_FRAME_RATE=\\d+\\s*", " ").trim();
         if (maxFps > 0) {
             envVars = (envVars.isEmpty() ? "" : envVars + " ") + "DXVK_FRAME_RATE=" + maxFps;
         }
+        // 替换成单个空格后可能又拼出双空格，最后统一收一次
+        envVars = envVars.replaceAll("\\s+", " ").trim();
         container.setEnvVars(envVars);
+
+        // 游戏内界面大小：LogPixels 写进 prefix 的 user.reg，
+        // 下次启动 wine 会把它作为系统 DPI 交给游戏。分辨率不动。
+        applyUiScaleDpiNow();
 
         container.saveData();
     }

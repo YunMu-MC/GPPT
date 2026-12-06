@@ -239,6 +239,9 @@ public class GameProvisioner {
         if (cur == null || !cur.trim().equalsIgnoreCase(want)) {
             c.setGraphicsDriver(want);
             changed = true;
+            android.util.Log.w("PAExec", "修正图形驱动(容器): " + cur + " -> " + want);
+            try { com.winlator.debug.DebugLog.w("Graphics", "修正图形驱动(容器): " + cur + " -> " + want); }
+            catch (Throwable ignored) { }
         }
         // 只补默认值，不覆盖玩家自己选的分辨率（这里以前会无条件写回 1280x720，
         // 导致设置里改成 1080p 后每次启动又被改掉）。
@@ -262,18 +265,63 @@ public class GameProvisioner {
             changed = true;
         }
         String env = c.getEnvVars();
-        // 这里是 healContainerStatic()，isReady() 每次都走它 —— 以前无条件把
-        // SDL_AUDIODRIVER=dummy 补回去，等于每进一次游戏就把音频重新静音一次。
-        // dummy 是 SDL 的丢弃型驱动，所有采样直接扔掉，Wine 侧再怎么配都不会有声音。
+
+        // 移除 SDL_AUDIODRIVER=dummy。
+        //
+        // 12-05 的日志证明 dumm​y 是错的：带着它的 1218 那一次运行，全程没有任何
+        // AudioTrack 记录，音频链路根本没被调用过；而 1212~1217 每次启动都有
+        // AudioTrackImpl [fine] + maxAmplitude ~1.2e9，是真实的非零音频数据。
+        //
+        // 也就是说 android_aserver → ALSAServer → AudioTrack 这条路本来就是通的，
+        // 「能玩」和「有声音」从来不是互斥的。dummy 只会把声音关掉。
         if (env != null && env.contains("SDL_AUDIODRIVER=dummy")) {
             String cleaned = env.replaceAll("\\s*SDL_AUDIODRIVER=dummy\\s*", " ").trim();
             c.setEnvVars(cleaned);
             changed = true;
-            android.util.Log.w("PAExec", "移除静音的 SDL_AUDIODRIVER=dummy（静态校正）");
-            try { com.winlator.debug.DebugLog.w("Audio", "移除静音的 SDL_AUDIODRIVER=dummy（静态校正）"); }
+            android.util.Log.w("PAExec", "移除 SDL_AUDIODRIVER=dummy（它会关掉音频链路）");
+            try { com.winlator.debug.DebugLog.w("Audio", "移除 SDL_AUDIODRIVER=dummy（它会关掉音频链路）"); }
             catch (Throwable ignored) { }
         }
+
+        // 规范化环境变量串：把连续空白折叠成一个空格。
+        //
+        // 旧版 GameSettingsActivity 用 replaceAll("DXVK_FRAME_RATE=\\d+", "") 删帧率项，
+        // 只删值不删两侧空格。一旦 DXVK_FRAME_RATE 不在串尾（用户后来又加过变量），
+        // 就会在中间留下双空格；EnvVars 解析双空格会切出空片段，旧解析器对它
+        // substring(0, -1) 直接抛 StringIndexOutOfBoundsException，
+        // 启动链断在 setupXEnvironment —— 表现为切进 XServerDisplayActivity 后黑屏、
+        // guest 进程从未出现，而且不会自愈（坏串一直留在容器里）。
+        //
+        // 解析端已加容错，这里再把已经写坏的串修回来，让踩过坑的用户升级后不必清数据。
+        String normalized = c.getEnvVars();
+        if (normalized != null) {
+            String fixed = normalized.replaceAll("\\s+", " ").trim();
+            if (!fixed.equals(normalized)) {
+                c.setEnvVars(fixed);
+                changed = true;
+                android.util.Log.w("PAExec", "规范化环境变量: 折叠多余空白");
+                try { com.winlator.debug.DebugLog.w("Graphics", "规范化环境变量: 折叠多余空白"); }
+                catch (Throwable ignored) { }
+            }
+        }
+
         if (changed) c.saveData();
+
+        // 游戏内界面大小（DPI）：每次启动都保证一次，prefix 后建也能补上
+        applyUiScaleDpi(context);
+
+        // 兜底：不管 prefix 是因为哪条路径丢的（rootfs 重装、旧版本删过、
+        // 用户手动清了应用数据），只要 files/save-backup 里还有存档，
+        // 每次启动都补一次。restoreSaves 只补缺失、不覆盖已有文件，幂等。
+        try {
+            File rootDir = com.winlator.xenvironment.RootFS.find(context).getRootDir();
+            File prefix = findWinePrefix(rootDir);
+            if (prefix != null && prefix.isDirectory()
+                    && new File(prefix, "system.reg").isFile()) {
+                restoreSaves(context, prefix);
+            }
+        }
+        catch (Throwable ignored) { }
     }
 
 
@@ -424,16 +472,10 @@ public class GameProvisioner {
             data.put("graphicsDriver", GraphicsDrivers.VORTEK + "," + GraphicsDrivers.ZINK);
             data.put("startupSelection", (int) Container.STARTUP_SELECTION_ESSENTIAL);
             data.put("hudMode", 1);
-            // 不设 SDL_AUDIODRIVER。
-            //
-            // 这里原来写的是 SDL_AUDIODRIVER=dummy，理由是「容器里没有 ALSA 设备时
-            // SDL 会卡在设备枚举上」。dummy 是 SDL 的丢弃型驱动，所有音频直接被扔掉，
-            // 游戏从头到尾一点声音都没有 —— 而且 healContainer 每次启动还会把它补回去，
-            // 属于永久静音。
-            //
-            // 实际情况是 Wine 侧已经有一套虚拟 ALSA（winealsa.drv -> ALSAServerComponent
-            // -> Android AudioTrack），SDL 通过 libasound 看到的是可用的设备，不需要跳过。
-            // 真遇到枚举卡住，再单独按设备降级，不要用 dummy 一刀切。
+            // 不能设 SDL_AUDIODRIVER=dummy：它会让 SDL 走丢弃型驱动，
+            // 音频链路（android_aserver → ALSAServer → AudioTrack）完全不被调用。
+            // 12-05 的日志对比过：带 dummy 的那次运行从头到尾没有一条 AudioTrack；
+            // 不带 dummy 的版本每次都有 [fine] + maxAmplitude ~1.2e9 的真实数据。
             data.put("envVars", Container.DEFAULT_ENV_VARS);
             data.put("wincomponents", Container.DEFAULT_WINCOMPONENTS);
             data.put("dxwrapper", Container.DEFAULT_DXWRAPPER);
@@ -476,6 +518,42 @@ public class GameProvisioner {
      * （当时默认 OpenGL 驱动是 gladio），升级后贴图依旧全是错的。这里每次进入都把关键项
      * 校正到当前正确的值，使其与全新安装的结果一致。
      */
+    /**
+     * 把「游戏内界面大小」写进 prefix 的 user.reg（Control Panel\Desktop\LogPixels）。
+     *
+     * 依据：Prison Architect 的 exe 自带 manifest dpiAware>true，并导入
+     * GetDeviceCaps / GetDpiForMonitor —— 它是 DPI-aware 的，会按系统 DPI
+     * 自己放大界面元素，而不需要系统做位图拉伸。
+     *
+     * 每次启动都调用一次（幂等）：首次安装时 prefix 还没建，写不进去，
+     * 等 wineboot 建好之后的下一次启动就能补上。
+     */
+    public static void applyUiScaleDpi(Context context) {
+        int idx = context.getSharedPreferences(GameSettingsActivity.PREFS, Context.MODE_PRIVATE)
+                .getInt("opt_ui_scale", 0);
+        int[] table = {96, 120, 144, 168, 192};
+        int want = table[Math.max(0, Math.min(table.length - 1, idx))];
+        try {
+            File rootDir = com.winlator.xenvironment.RootFS.find(context).getRootDir();
+            File prefix = findWinePrefix(rootDir);
+            if (prefix == null || !new File(prefix, "system.reg").isFile()) return;
+            File userReg = new File(prefix, "user.reg");
+            if (!userReg.isFile()) return;
+            try (com.winlator.core.WineRegistryEditor reg =
+                         new com.winlator.core.WineRegistryEditor(userReg)) {
+                Integer cur = reg.getDwordValue("Control Panel\\Desktop", "LogPixels", 96);
+                if (cur != null && cur == want) return;
+                reg.setDwordValue("Control Panel\\Desktop", "LogPixels", want);
+                android.util.Log.e("PAScale", "界面缩放: LogPixels " + cur + " -> " + want);
+                try { com.winlator.debug.DebugLog.e("Graphics", "界面缩放 LogPixels " + cur + " -> " + want); }
+                catch (Throwable ignored) { }
+            }
+        }
+        catch (Throwable t) {
+            android.util.Log.w("PAScale", "写 LogPixels 失败: " + t);
+        }
+    }
+
     private void healContainer(Container c) {
         String want = GraphicsDrivers.VORTEK + "," + GraphicsDrivers.ZINK;
         String cur = c.getGraphicsDriver();
@@ -488,11 +566,11 @@ public class GameProvisioner {
             c.setScreenSize(DEFAULT_SCREEN_SIZE);
         }
         String env = c.getEnvVars();
-        // 老版本建出来的容器带着 SDL_AUDIODRIVER=dummy，这一项会让游戏永久静音，
-        // 每次进游戏都把它摘掉（而不是补上）。
+        // 老容器里如果残留 SDL_AUDIODRIVER=dummy（1210 及更早建的），要摘掉：
+        // 它会让 SDL 用丢弃型驱动，音频链路完全不被调用，游戏从头到尾没声音。
         if (env != null && env.contains("SDL_AUDIODRIVER=dummy")) {
             String cleaned = env.replaceAll("\\s*SDL_AUDIODRIVER=dummy\\s*", " ").trim();
-            log("移除静音的 SDL_AUDIODRIVER=dummy");
+            log("移除 SDL_AUDIODRIVER=dummy（它会关掉音频链路）");
             c.setEnvVars(cleaned);
         }
     }
@@ -789,15 +867,23 @@ public class GameProvisioner {
             if (!regHead.startsWith("WINE REGISTRY")) {
                 if (prefix.isDirectory()) {
                     // 已经有目录但没有可用注册表：这是被旧版本预建坏掉的 prefix，
-                    // 留着只会让 wine 一直按 32 位处理，直接清掉让它重建。
-                    log("system32 链接: prefix 注册表缺失或损坏，清除后由 wineboot 重建");
-                    com.winlator.core.FileUtils.delete(prefix);
+                    // 留着只会让 wine 一直按 32 位处理，需要清掉重建。
+                    //
+                    // 但 prefix 里有玩家的存档（AppData/Local/Introversion/…），
+                    // 直接 delete 就是「更新一次进度清零」。所以先备份到
+                    // files/save-backup（在 prefix 之外），重建后由 restoreSaves 还原。
+                    log("system32 链接: prefix 注册表缺失或损坏，备份存档后清除重建");
+                    deletePrefixSafely(context, prefix);
                 }
                 else {
                     log("system32 链接: prefix 尚未建立，等 wineboot 建好后再补");
                 }
                 return;
             }
+
+            // prefix 是有效的：如果之前在重建时备份过存档，这里补回去。
+            // 必须是「只补缺失」——prefix 里已经有新存档时不能覆盖。
+            restoreSaves(context, prefix);
 
             File system32 = new File(prefix, "drive_c/windows/system32");
             if (!system32.exists() && !system32.mkdirs()) {
@@ -1106,28 +1192,12 @@ public class GameProvisioner {
             }
         }
 
-        // alsa.conf 只有 136 字节，作用就是 @hooks 加载 android_aserver.conf，
-        // 而后者才是定义 pcm.!default 的地方。路径写死旧包名 + errors false，
-        // 加载失败完全静默 —— 表现为 winealsa 报 "Unknown PCM default"。
-        // 把整个 alsa 配置目录一起处理，避免再漏掉同类文件。
-        for (String dirRel : PKG_PATH_DIRS) {
-            File dir = new File(rootDirPath, dirRel);
-            if (!dir.isDirectory()) continue;
-            File[] kids = dir.listFiles();
-            if (kids == null) continue;
-            for (File f : kids) {
-                if (!f.isFile() || !f.getName().endsWith(".conf") || f.length() <= 0) continue;
-                try {
-                    scanned++;
-                    if (replaceInFile(f, from, to) > 0) changed++;
-                }
-                catch (Throwable t) {
-                    failed++;
-                }
-            }
-        }
+        // alsa.conf 就在上面的 PKG_PATH_FILES 里，已经按 from → to 正向改写了。
+        // 不要再对它做任何「恢复成旧包名」的反向操作 —— 1217 那样做过一次，
+        // 结果 pcm.!default 消失、winealsa 报 Unknown PCM default、声音全没了。
 
-        log("音频路径修补: 已改写=" + changed + " 扫描=" + scanned + " 缺失=" + missing + " 失败=" + failed
+        log("音频路径修补: 已改写=" + changed + " 扫描=" + scanned + " 缺失=" + missing
+                + " 失败=" + failed
                 + " | 换名 " + new String(from, java.nio.charset.StandardCharsets.UTF_8)
                 + " -> " + new String(to, java.nio.charset.StandardCharsets.UTF_8));
         return changed;
@@ -1162,24 +1232,148 @@ public class GameProvisioner {
         }
     }
 
-    /** walkAndPatch 用不到，单独列出音频链上必须正确的文件 */
-    private static final String[] PKG_PATH_FILES = {
+    // ─────────────────────────────────────────────────────────────────────
+    // 存档保护
+    //
+    // 症结：linkSystemDlls() 里一旦判定 system.reg 不可读，会 FileUtils.delete(prefix)
+    // 整个删掉。prefix 正是存档所在地：
+    //   prefix/drive_c/users/xuser/AppData/Local/Introversion/Prison Architect/
+    // 所以那个「修复」等于把玩家的进度一起修没了。
+    //
+    // 现在改成：删之前先把存档和相关配置拷到 prefix 外面的独立目录，
+    // 重建后再拷回去。备份目录不在 prefix 里，删 prefix 不会波及。
+    // ─────────────────────────────────────────────────────────────────────
+
+    /** 相对于 prefix 的存档与配置路径 */
+    private static final String[] SAVE_RELATIVE_PATHS = {
+            "drive_c/users/xuser/AppData/Local/Introversion",
+            "drive_c/users/xuser/AppData/Roaming/Introversion",
+            "drive_c/users/xuser/Documents/Introversion",
+            "drive_c/users/xuser/Saved Games",
+            "drive_c/users/xuser/Documents/My Games",
+    };
+
+    private static final String SAVE_BACKUP_DIR = "save-backup";
+
+    private static File saveBackupRoot(Context context) {
+        return new File(context.getFilesDir(), SAVE_BACKUP_DIR);
+    }
+
+    /**
+     * 把 prefix 里的存档拷到 prefix 之外的备份目录。
+     * @return 备份下来的顶层条目数；0 表示没有存档可备份
+     */
+    public static int backupSaves(Context context, File prefix) {
+        if (prefix == null || !prefix.isDirectory()) return 0;
+        File backupRoot = saveBackupRoot(context);
+        int copied = 0;
+        for (String rel : SAVE_RELATIVE_PATHS) {
+            File src = new File(prefix, rel);
+            if (!src.exists()) continue;
+            File dst = new File(backupRoot, rel);
+            try {
+                // 备份目录里已有的不覆盖：那是更早、可能更完整的版本
+                if (dst.exists()) continue;
+                if (src.isDirectory()) {
+                    copyDirRec(src, dst);
+                }
+                else {
+                    dst.getParentFile().mkdirs();
+                    copyFile(src, dst);
+                }
+                copied++;
+            }
+            catch (Throwable t) {
+                android.util.Log.w("PASave", "备份失败 " + rel + ": " + t);
+            }
+        }
+        if (copied > 0) {
+            android.util.Log.e("PASave", "存档已备份 " + copied + " 项到 " + backupRoot);
+            try { com.winlator.debug.DebugLog.e("Save", "存档已备份 " + copied + " 项"); }
+            catch (Throwable ignored) { }
+        }
+        return copied;
+    }
+
+    /**
+     * 把备份目录里的存档还原回 prefix。只补缺失的，不覆盖新存档。
+     * @return 还原的顶层条目数
+     */
+    public static int restoreSaves(Context context, File prefix) {
+        if (prefix == null || !prefix.isDirectory()) return 0;
+        File backupRoot = saveBackupRoot(context);
+        if (!backupRoot.isDirectory()) return 0;
+        int restored = 0;
+        for (String rel : SAVE_RELATIVE_PATHS) {
+            File src = new File(backupRoot, rel);
+            if (!src.exists()) continue;
+            File dst = new File(prefix, rel);
+            try {
+                // 目标已存在就说明这一轮重建后已经有内容（可能是玩家刚存的），不覆盖
+                if (dst.exists()) continue;
+                dst.getParentFile().mkdirs();
+                if (src.isDirectory()) {
+                    copyDirRec(src, dst);
+                }
+                else {
+                    copyFile(src, dst);
+                }
+                restored++;
+            }
+            catch (Throwable t) {
+                android.util.Log.w("PASave", "还原失败 " + rel + ": " + t);
+            }
+        }
+        if (restored > 0) {
+            android.util.Log.e("PASave", "存档已还原 " + restored + " 项");
+            try { com.winlator.debug.DebugLog.e("Save", "存档已还原 " + restored + " 项"); }
+            catch (Throwable ignored) { }
+        }
+        return restored;
+    }
+
+    /** 删除 prefix 前调用：有存档就先备份，没存档返回 false 也不影响删除 */
+    public static void deletePrefixSafely(Context context, File prefix) {
+        if (prefix == null || !prefix.isDirectory()) return;
+        int backed = backupSaves(context, prefix);
+        android.util.Log.e("PASave", "重建 prefix：已备份 " + backed + " 项存档，开始删除 " + prefix);
+        try { com.winlator.debug.DebugLog.e("Save", "重建 prefix：已备份 " + backed + " 项存档"); }
+        catch (Throwable ignored) { }
+        com.winlator.core.FileUtils.delete(prefix);
+    }
+
+    private static void copyFile(File src, File dst) throws java.io.IOException {
+        try (java.io.FileInputStream in = new java.io.FileInputStream(src);
+             java.io.FileOutputStream out = new java.io.FileOutputStream(dst)) {
+            byte[] buf = new byte[64 * 1024];
+            int n;
+            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+        }
+    }
+
+    private static void copyDirRec(File srcDir, File dstDir) throws java.io.IOException {
+        if (!dstDir.exists() && !dstDir.mkdirs()) throw new java.io.IOException("mkdirs 失败 " + dstDir);
+        File[] kids = srcDir.listFiles();
+        if (kids == null) return;
+        for (File kid : kids) {
+            File target = new File(dstDir, kid.getName());
+            if (kid.isDirectory()) copyDirRec(kid, target);
+            else copyFile(kid, target);
+        }
+    }
+
+    /** walkAndPatch 用不到，单独列出音频链上必须正确的文件 */    private static final String[] PKG_PATH_FILES = {
             "usr/lib/libasound.so.2.0.0",
             "usr/lib/libpulse.so.0.24.3",
             "usr/lib/libpulsecommon-17.0.so",
             "etc/pulse/client.conf",
             "etc/pulse/daemon.conf",
             "etc/ld.so.cache",
-            // 这一份最关键：它 @hooks 加载 android_aserver.conf，
-            // 而那个文件定义了 pcm.!default { type android_aserver }
+            // 这一份是声音的来源：它 @hooks 加载 android_aserver.conf，
+            // 而那个文件定义了 pcm.!default { type android_aserver }，
+            // 把 ALSA 请求转发到 ALSAServer → AudioTrack。
+            // 不改它就会报 Unknown PCM default，游戏完全没声音。
             "usr/share/alsa/alsa.conf",
-    };
-
-    /** 这些目录下的 *.conf 一并扫描，避免漏掉同类写法 */
-    private static final String[] PKG_PATH_DIRS = {
-            "etc/alsa/conf.d",
-            "usr/share/alsa",
-            "usr/share/alsa/pcm",
     };
 
     private void walkAndPatch(File dir, int[] stat) {

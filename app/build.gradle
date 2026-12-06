@@ -8,8 +8,8 @@ android {
         applicationId 'com.ugcc.gpt'
         minSdkVersion 26
         targetSdkVersion 28
-        versionCode 1212
-        versionName "Alpha-0.0.2-1204-rc.5"
+        versionCode 1245
+        versionName "Alpha-0.0.2-1204-rc.38"
     }
 
     // 发布签名：密钥库路径/口令放在工程外（local.properties，不进仓库）。

@@ -268,5 +268,35 @@ public class ControlsProfile implements Comparable<ControlsProfile>, GamepadSlot
         catch (JSONException e) {
             e.printStackTrace();
         }
+
+        // 诊断落盘：把这次**实际解析出来**的结果写到 files/last-layout-load.txt。
+        // 设置页会读它并在界面上显示，用来区分「文件是新的」和
+        // 「游戏内实际加载到的是新的」这两件事 —— 前者靠读文件就能确认，
+        // 后者只能在这里记录。
+        try {
+            StringBuilder sb = new StringBuilder();
+            sb.append("file=").append(file.getAbsolutePath()).append('\n');
+            sb.append("bytes=").append(file.length()).append('\n');
+            sb.append("elements=").append(elements.size()).append('\n');
+            if (inputControlsView != null) {
+                sb.append("viewSize=").append(inputControlsView.getWidth())
+                  .append('x').append(inputControlsView.getHeight()).append('\n');
+            }
+            if (!elements.isEmpty()) {
+                ControlElement e0 = elements.get(0);
+                sb.append("first=").append(e0.getX()).append(',').append(e0.getY())
+                  .append(" type=").append(e0.getType()).append('\n');
+                ControlElement last = elements.get(elements.size() - 1);
+                sb.append("last=").append(last.getX()).append(',').append(last.getY())
+                  .append(" type=").append(last.getType()).append('\n');
+            }
+            try (java.io.OutputStream out =
+                         new java.io.FileOutputStream(
+                                 new File(context.getFilesDir(), "last-layout-load.txt"))) {
+                out.write(sb.toString().getBytes("UTF-8"));
+            }
+            android.util.Log.e("PAInput", "布局加载: " + sb.toString().replace('\n', ' '));
+        }
+        catch (Throwable ignored) { }
     }
 }

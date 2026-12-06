@@ -95,6 +95,30 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
         GLES20.glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
 
         EGL14.eglSwapInterval(EGL14.eglGetCurrentDisplay(), 0);
+
+        // 华为（Kirin / Maleoon）走的是 gladio + wined3d 的纯 OpenGL 路径，
+        // 而 wined3d 跑 D3D11 要 GL 3.3+。这里把真实能力打出来，
+        // 下次反馈就能直接判断是「GL 版本不够」还是「别的地方卡住」，
+        // 不用再靠猜。
+        try {
+            String vendor = GLES20.glGetString(GLES20.GL_VENDOR);
+            String renderer = GLES20.glGetString(GLES20.GL_RENDERER);
+            String version = GLES20.glGetString(GLES20.GL_VERSION);
+            int major = 0, minor = 0;
+            try {
+                int[] v = new int[2];
+                android.opengl.GLES30.glGetIntegerv(android.opengl.GLES30.GL_MAJOR_VERSION, v, 0);
+                android.opengl.GLES30.glGetIntegerv(android.opengl.GLES30.GL_MINOR_VERSION, v, 1);
+                major = v[0]; minor = v[1];
+            } catch (Throwable ignored) { }
+            android.util.Log.w("GLRenderer", "GL 能力: vendor=" + vendor + " · renderer=" + renderer
+                    + " · version=" + version + " · ES=" + major + "." + minor);
+            try {
+                com.winlator.debug.DebugLog.w("Graphics", "GL 能力: vendor=" + vendor
+                        + " · renderer=" + renderer + " · version=" + version
+                        + " · ES=" + major + "." + minor);
+            } catch (Throwable ignored) { }
+        } catch (Throwable ignored) { }
     }
 
     @Override

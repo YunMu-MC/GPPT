@@ -46,9 +46,11 @@ public class TouchpadView extends View implements View.OnCapturedPointerListener
     /**
      * 触屏诊断开关：把「触摸落点 → 实际发给 X server 的指针坐标」打成日志，
      * 用于在真机上确认触点直指到底走了哪条分支、坐标是否合理。
-     * 排查完成后应改回 false（只影响日志，不影响行为）。
+     *
+     * 默认关闭。开启后每个触摸事件都会在主线程写一条日志，拖动时一帧能写好几条，
+     * 本身就是输入延迟的来源之一 —— 排查完必须关回去。
      */
-    private static final boolean DEBUG_TOUCH = true;
+    private static final boolean DEBUG_TOUCH = false;
     private int touchLogCount = 0;
     private final Finger[] fingers = new Finger[MAX_FINGERS];
     private byte numFingers = 0;
@@ -89,6 +91,78 @@ public class TouchpadView extends View implements View.OnCapturedPointerListener
     private final XServer xServer;
     private Runnable fourFingersTapCallback;
     private final float[] xform = XForm.getInstance();
+
+    /**
+     * 指针移动的最小投递间隔。
+     *
+     * 触摸采样率可达 120~240Hz，而画面通常只有 60fps。以前每个 MotionEvent 都立刻
+     * 走一遍「找窗口 → 组装 MotionNotify → 写 X socket」，其中大部分中间位置根本
+     * 来不及渲染就被下一个覆盖，纯粹是主线程开销，还会让输入队列积压、手感发黏。
+     * 这里按 8ms（≈125Hz）合并：期间只保留最新坐标，到点再投递。
+     */
+    private static final long MIN_POINTER_MOVE_INTERVAL_MS = 8;
+    private long lastPointerMoveTime = 0;
+    private int pendingMoveX = -1;
+    private int pendingMoveY = -1;
+    private boolean pointerMovePosted = false;
+
+    /**
+     * 合并后的指针移动投递。
+     *
+     * 距上次投递足够久就立即发；否则只记下最新坐标，安排一次延迟补发。
+     * 这样频率被压到 125Hz 以内，同时不会因为限流把手指的最后一小段位移丢掉。
+     */
+    private void sendPointerMove(int x, int y) {
+        long now = System.currentTimeMillis();
+        long since = now - lastPointerMoveTime;
+        if (since >= MIN_POINTER_MOVE_INTERVAL_MS && !pointerMovePosted) {
+            lastPointerMoveTime = now;
+            pendingMoveX = -1;
+            pendingMoveY = -1;
+            xServer.injectPointerMove(x, y);
+            return;
+        }
+        pendingMoveX = x;
+        pendingMoveY = y;
+        if (!pointerMovePosted) {
+            pointerMovePosted = true;
+            postDelayed(flushPointerMove, Math.max(1, MIN_POINTER_MOVE_INTERVAL_MS - since));
+        }
+    }
+
+    /**
+     * 延迟补发的钩子。
+     *
+     * 这里用方法引用而不是 lambda：字段初始化器在构造器给 xServer 赋值之前执行，
+     * 直接写 lambda 会捕获到尚未初始化的 xServer（编译期报「变量可能尚未初始化」）。
+     * 方法引用只捕获 this，真正调用时才去读 xServer。
+     */
+    private final Runnable flushPointerMove = this::flushPointerMoveTask;
+
+    private void flushPointerMoveTask() {
+        pointerMovePosted = false;
+        if (pendingMoveX < 0) return;
+        lastPointerMoveTime = System.currentTimeMillis();
+        xServer.injectPointerMove(pendingMoveX, pendingMoveY);
+        pendingMoveX = -1;
+        pendingMoveY = -1;
+    }
+
+    /**
+     * 立刻把挂起的坐标发出去。
+     *
+     * 手指抬起或手势被取消时必须调用：否则最后一段位移可能还躺在延迟队列里，
+     * 指针会停在上一次投递的位置，表现为「松手后光标差一截」。
+     */
+    private void flushPointerMoveNow() {
+        removeCallbacks(flushPointerMove);
+        pointerMovePosted = false;
+        if (pendingMoveX < 0) return;
+        lastPointerMoveTime = System.currentTimeMillis();
+        xServer.injectPointerMove(pendingMoveX, pendingMoveY);
+        pendingMoveX = -1;
+        pendingMoveY = -1;
+    }
 
     public TouchpadView(Context context, XServer xServer, boolean capturePointerOnExternalMouse) {
         super(context);
@@ -209,6 +283,8 @@ public class TouchpadView extends View implements View.OnCapturedPointerListener
                 if (event.isFromSource(InputDevice.SOURCE_MOUSE)) return true;
                 scrollAccumY = 0;
                 scrolling = false;
+                // 新手势开始，重置限流时间戳：否则上一轮的残留会让第一段位移被延迟
+                lastPointerMoveTime = 0;
                 // 新的手指落下，重置捏合基准，让双指手势从当前间距重新起算
                 lastPinchDistance = -1;
                 fingers[pointerId] = new Finger(event.getX(actionIndex), event.getY(actionIndex));
@@ -253,7 +329,7 @@ public class TouchpadView extends View implements View.OnCapturedPointerListener
             case MotionEvent.ACTION_MOVE:
                 if (event.isFromSource(InputDevice.SOURCE_MOUSE)) {
                     float[] transformedPoint = XForm.transformPoint(xform, event.getX(), event.getY());
-                    if (isEnabled()) xServer.injectPointerMove((int)transformedPoint[0], (int)transformedPoint[1]);
+                    if (isEnabled()) sendPointerMove((int)transformedPoint[0], (int)transformedPoint[1]);
                 }
                 else {
                     for (byte i = 0; i < MAX_FINGERS; i++) {
@@ -280,11 +356,14 @@ public class TouchpadView extends View implements View.OnCapturedPointerListener
                     fingers[pointerId] = null;
                     numFingers--;
                 }
+                // 合并投递可能还有一格没发出去，抬起前补发，否则指针会停在上一个位置
+                if (numFingers == 0) flushPointerMoveNow();
                 break;
             case MotionEvent.ACTION_CANCEL:
                 for (byte i = 0; i < MAX_FINGERS; i++) fingers[i] = null;
                 numFingers = 0;
                 lastPinchDistance = -1;
+                flushPointerMoveNow();
                 break;
         }
 
@@ -371,7 +450,8 @@ public class TouchpadView extends View implements View.OnCapturedPointerListener
                 }
                 else {
                     // 建造模式：指针跟手即可，左键已在 DOWN 时按住，PA 自己判定点击还是拉墙。
-                    xServer.injectPointerMove(clampToScreenX(finger1.x), clampToScreenY(finger1.y));
+                    // 走合并投递，避免每个触摸采样都写一次 X socket。
+                    sendPointerMove(clampToScreenX(finger1.x), clampToScreenY(finger1.y));
                 }
                 // 诊断：确认「触点直指」这条分支真的在执行，以及它算出来的坐标是否合理。
                 // 世界几何每帧会刷上百万条，这里限流。诊断期放宽到前 40 次 + 每 25 次一条，
@@ -404,6 +484,8 @@ public class TouchpadView extends View implements View.OnCapturedPointerListener
         switch (action) {
             case MotionEvent.ACTION_DOWN:
                 mouseMoveFinger = new Finger(x, y);
+                // 新一轮手势：清掉上一轮的限流时间戳，否则首帧位移可能被压掉
+                lastPointerMoveTime = 0;
                 break;
             case MotionEvent.ACTION_MOVE:
                 if (mouseMoveFinger != null) {
@@ -414,6 +496,7 @@ public class TouchpadView extends View implements View.OnCapturedPointerListener
             case MotionEvent.ACTION_UP:
             case MotionEvent.ACTION_CANCEL:
                 mouseMoveFinger = null;
+                flushPointerMoveNow();
                 break;
         }
     }
@@ -523,8 +606,17 @@ public class TouchpadView extends View implements View.OnCapturedPointerListener
         // 方向键按「指针下那个窗口」派发（见 InputDeviceManager.onKeyPress）。
         // 视角模式下我们不移动指针，它可能停在不接收键盘事件的面板里，
         // 那样方向键会被静默丢弃。这里把指针压到屏幕中央的游戏画面区域。
+        //
+        // 只在指针确实不在中央时才投递：目标坐标是常量，而这段代码在手指拖动时
+        // 每个触摸采样都会执行，无条件投递等于每次都给 X server 发一个坐标不变的
+        // MotionNotify，还要走一遍找窗口和写 socket。窗口重新映射时
+        // InputDeviceManager.onMapWindow 会自己刷新归属，不需要靠这里兜底。
         if (dx != 0 || dy != 0) {
-            xServer.injectPointerMove(xServer.screenInfo.width / 2, xServer.screenInfo.height / 2);
+            int centerX = xServer.screenInfo.width / 2;
+            int centerY = xServer.screenInfo.height / 2;
+            if (xServer.pointer.getX() != centerX || xServer.pointer.getY() != centerY) {
+                xServer.injectPointerMove(centerX, centerY);
+            }
         }
 
         // 用「本次事件的位移」而不是「累计位移」决定是否按住方向键。

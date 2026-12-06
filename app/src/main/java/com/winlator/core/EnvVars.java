@@ -19,19 +19,33 @@ public class EnvVars implements Iterable<String> {
         return this;
     }
 
+    /**
+     * 解析形如 {"A=1", "B=2"} 的数组。
+     *
+     * 必须容忍残缺片段：上游可能写出双空格、末尾空格、甚至没有 '=' 的垃圾。
+     * 以前这里对空片段直接 item.substring(0, -1)，抛
+     *   StringIndexOutOfBoundsException: begin 0, end -1, length 0
+     * 而这个异常发生在 XServerDisplayActivity.setupXEnvironment 里，
+     * 表现是进游戏黑屏、guest 进程从未启动，日志里完全看不出和环境变量有关。
+     */
     public void putAll(String[] items) {
         if (items == null) return;
         for (String item : items) {
-            int index = item.indexOf("=");
-            String name = item.substring(0, index);
-            String value = item.substring(index+1);
-            data.put(name, value);
+            if (item == null) continue;
+            String token = item.trim();
+            if (token.isEmpty()) continue;          // 双空格切出来的空片段
+            int index = token.indexOf("=");
+            if (index <= 0) continue;               // 没有 '=' 或名字为空：跳过而不是崩
+            data.put(token.substring(0, index), token.substring(index+1));
         }
     }
 
     public void putAll(String values) {
-        if (values == null || values.isEmpty()) return;
-        putAll(values.split(" "));
+        if (values == null) return;
+        String trimmed = values.trim();
+        if (trimmed.isEmpty()) return;
+        // \\s+ 而不是 " "：连续空格、制表符、换行都只切一次，不产生空片段
+        putAll(trimmed.split("\\s+"));
     }
 
     public void putAll(EnvVars envVars) {

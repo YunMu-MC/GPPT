@@ -141,9 +141,72 @@ public final class DebugLog {
         enqueue("[" + timeNow() + "] " + level + "/" + t + ": " + clean);
     }
 
+    /**
+     * 已知的系统级刷屏噪音，直接丢弃。
+     *
+     * `InputTransport: channel '...' ~ receive message failed, errno=11` 是
+     * Android 输入通道在空轮询时的固定输出：errno=11 就是 EAGAIN（暂无数据），
+     * 属于正常现象，但系统会为同一个 channel 每秒打几十行。
+     *
+     * 实测一份 1375 行的日志里 1266 行（92%）是它，直接后果有两个：
+     *   1) 触发系统 LOGLIMIT，把游戏退出瞬间的真实日志丢弃（实测 dropped 193 行）；
+     *   2) 上传时体积几乎全是噪音，真正的错误被埋在中间。
+     */
+    private static boolean isNoise(String line) {
+        return line.contains("InputTransport: channel ")
+                && line.contains("receive message failed");
+    }
+
+    /** 连续相同内容折叠：超过这个条数后只计不写 */
+    private static final int FOLD_AFTER = 3;
+
+    private static String foldKey;
+    private static int foldCount;
+    private static long foldedTotal;
+
+    /** 去掉时间戳 / 线程号 / 递增序号，让「同一件事」能比出相等 */
+    private static String foldKeyOf(String line) {
+        String s = line;
+        // [logcat] 12-05 21:57:21.234  4842  4842 E Tag: msg  →  E Tag: msg
+        int idx = s.indexOf("] ");
+        if (idx > 0 && idx < 12) s = s.substring(idx + 2);
+        s = s.replaceAll("\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}\\.\\d{3}", "");
+        s = s.replaceAll("\\s+\\d+\\s+\\d+\\s+", " ");
+        s = s.replaceAll("seq = \\d+", "seq = N");
+        s = s.replaceAll("\\bid=\\d+\\b", "id=N");
+        return s.trim();
+    }
+
     private static void enqueue(String line) {
+        if (line == null) return;
+        if (isNoise(line)) return;
+
+        String key = foldKeyOf(line);
+        synchronized (DebugLog.class) {
+            if (key.equals(foldKey)) {
+                foldCount++;
+                if (foldCount > FOLD_AFTER) {
+                    foldedTotal++;
+                    return;
+                }
+            }
+            else {
+                if (foldCount > FOLD_AFTER) {
+                    foldedTotal += foldCount - FOLD_AFTER;
+                }
+                foldKey = key;
+                foldCount = 0;
+            }
+        }
         if (!queue.offer(line)) {
             dropped.incrementAndGet();
+        }
+    }
+
+    /** 折叠掉了多少行，写进上传元数据，免得看日志的人以为记录不全 */
+    public static long foldedLines() {
+        synchronized (DebugLog.class) {
+            return foldedTotal;
         }
     }
 

@@ -13,6 +13,12 @@
 - 音频链路修复：移除会静音的 `SDL_AUDIODRIVER=dummy`，修补 rootfs 内写死旧包名的路径
 - 云增量更新：基于 APK 中央目录做差分，只下载变化条目
 - MOD 管理与云发布
+- 图形栈按 GPU 分流：Adreno 走 A 路线（zink + DXVK），Kirin/Mali 走 B 路线（gladio + wined3d）
+
+## 文件职责与交接
+
+各文件的职责、实现依据、踩过的坑和已知问题，见 **[HANDOFF.md](HANDOFF.md)**。
+遇到「布局没生效 / 游戏起不来 / 贴图错位」这类问题先查那份文档的排查入口表。
 
 ## 构建
 

@@ -74,6 +74,23 @@ public abstract class RootFSInstaller {
 
             clearRootDir(rootDir);
 
+            // rootfs 的 tar 里带 home/xuser 模板，而 TarCompressorUtils.extract 是
+            // 无条件 FileOutputStream 覆盖写。prefix（含玩家存档）就住在
+            // home/xuser/.wine 下，一旦重装 rootfs 就会被模板盖掉。
+            //
+            // clearRootDir 只是「不主动删除 home」，挡不住解压时的覆盖，所以这里在
+            // listener 里把 home 下的条目直接跳过。只有 prefix 本身已经存在时才跳过：
+            // 全新安装需要模板来铺出 xuser 目录结构。
+            final java.io.File existingPrefix =
+                    com.winlator.game.GameProvisioner.findWinePrefix(rootDir);
+            final boolean keepHome = existingPrefix != null
+                    && new java.io.File(existingPrefix, "system.reg").isFile();
+            if (keepHome) {
+                Log.w("RootFSInstaller", "检测到已有 prefix，重装时保留 home 下的用户数据");
+                com.winlator.game.GameProvisioner.backupSaves(activity, existingPrefix);
+            }
+            final String keepHomePrefix = rootDir.getAbsolutePath() + "/home/";
+
             boolean success;
             if (!parts.isEmpty()) {
                 // 总量用压缩后大小换算的粗估，进度只求平滑，不求精确
@@ -86,6 +103,7 @@ public abstract class RootFSInstaller {
                 for (String part : parts) {
                     final String current = part;
                     boolean ok = TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, activity, part, rootDir, (file, size) -> {
+                        if (keepHome && file.getAbsolutePath().startsWith(keepHomePrefix)) return null;
                         if (size > 0) {
                             long done = doneBytes.addAndGet(size);
                             final int pct = (int)Math.min(99, (done * 100) / total);
@@ -107,6 +125,7 @@ public abstract class RootFSInstaller {
                 final long contentLength = TarCompressorUtils.getContentLength(TarCompressorUtils.Type.ZSTD, activity, FILENAME, rootDir);
                 AtomicLong totalSizeRef = new AtomicLong();
                 success = TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, activity, FILENAME, rootDir, (file, size) -> {
+                    if (keepHome && file.getAbsolutePath().startsWith(keepHomePrefix)) return null;
                     if (size > 0) {
                         long totalSize = totalSizeRef.addAndGet(size);
                         final int progress = (int)(((float)totalSize / contentLength) * 100);
@@ -119,6 +138,10 @@ public abstract class RootFSInstaller {
             if (success) {
                 rootFS.createRFSVersionFile(LATEST_VERSION);
                 resetContainerRFSVersions(activity);
+                // 解压时被跳过的 home 内容不会自己回来，这里从备份补齐存档。
+                if (keepHome) {
+                    com.winlator.game.GameProvisioner.restoreSaves(activity, existingPrefix);
+                }
             }
             else AppUtils.showToast(activity, R.string.unable_to_install_system_files);
 

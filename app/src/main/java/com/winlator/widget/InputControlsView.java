@@ -381,10 +381,17 @@ public class InputControlsView extends View {
                     float y = event.getY(actionIndex);
 
                     touchpadView.setPointerButtonLeftEnabled(true);
+                    touchpadView.setPointerButtonRightEnabled(true);
                     for (ControlElement element : profile.getElements()) {
                         if (element.handleTouchDown(pointerId, x, y)) handled = true;
+                        // 有独立的鼠标键按钮时，触摸板的点击不再代替鼠标键。
+                        // 左键原本就有这个判断，右键漏了 —— 导致加了 MOUSE_RIGHT_BUTTON
+                        // 按钮之后，点屏幕和按按钮会同时发出右键（双触发）。
                         if (element.getBindingAt(0) == Binding.MOUSE_LEFT_BUTTON && element.getLastBindingIndex() == 0) {
                             touchpadView.setPointerButtonLeftEnabled(false);
+                        }
+                        if (element.getBindingAt(0) == Binding.MOUSE_RIGHT_BUTTON && element.getLastBindingIndex() == 0) {
+                            touchpadView.setPointerButtonRightEnabled(false);
                         }
                     }
                     if (!handled) touchpadView.onTouchEvent(event);

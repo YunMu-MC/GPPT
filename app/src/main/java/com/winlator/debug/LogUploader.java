@@ -65,6 +65,19 @@ public final class LogUploader {
         }
     }
 
+    /**
+     * 上传互斥 + 最小间隔。
+     *
+     * 实测一次点击到结果回来约 0.4 秒，用户看到按钮没反应就会接着点，
+     * 一份日志被连传 7 次（#47~#53），每次都重新读整份日志、gzip 234 KB、
+     * 走一次网络。服务端对单机器码限 10 条/小时，这样点几下就耗光了配额。
+     */
+    private static final java.util.concurrent.atomic.AtomicBoolean UPLOADING =
+            new java.util.concurrent.atomic.AtomicBoolean(false);
+
+    private static final long MIN_INTERVAL_MS = 60 * 1000L;
+    private static volatile long lastUploadAt;
+
     private LogUploader() {}
 
     /**
@@ -72,6 +85,28 @@ public final class LogUploader {
      */
     public static Outcome upload(Context ctx) {
         Outcome out = new Outcome();
+
+        if (!UPLOADING.compareAndSet(false, true)) {
+            out.message = "正在上传，请稍候";
+            return out;
+        }
+        try {
+            return uploadLocked(ctx, out);
+        }
+        finally {
+            UPLOADING.set(false);
+        }
+    }
+
+    private static Outcome uploadLocked(Context ctx, Outcome out) {
+        long now = System.currentTimeMillis();
+        long since = now - lastUploadAt;
+        if (lastUploadAt > 0 && since < MIN_INTERVAL_MS) {
+            long wait = (MIN_INTERVAL_MS - since) / 1000;
+            out.message = "刚传过，请 " + Math.max(1, wait) + " 秒后再试";
+            DebugLog.i("LogUploader", "跳过重复上传 · 距上次 " + (since / 1000) + " 秒");
+            return out;
+        }
 
         String text = DebugLog.readTail(ctx, MAX_RAW_BYTES);
         if (text.isEmpty()) {
@@ -114,6 +149,7 @@ public final class LogUploader {
 
         if (res.ok) {
             out.ok = true;
+            lastUploadAt = System.currentTimeMillis();
             if (res.json != null) {
                 out.id = res.json.optLong("id", 0);
                 int size = res.json.optInt("size", 0);

@@ -38,4 +38,13 @@
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:text="@string/relative_mouse_movement" />
+
+    <!-- 游戏内调整按键位置：进入编辑模式后可直接拖动按键，
+         完成后点屏幕上方出现的「完成」保存。 -->
+    <Button
+        android:id="@+id/BTAdjustLayout"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="10dp"
+        android:text="调整按键位置" />
 </LinearLayout>
